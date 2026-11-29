@@ -1,6 +1,6 @@
 # Plan · Rescue People con C++, ROS 2 y OpenCV
 
-Objetivo: un dron sale del barco, busca a los civiles en el agua, reconoce cada cara, guarda su posición (en la imagen, en metros locales y en GPS) sin contar dos veces a nadie, y vuelve a la plataforma verde del barco a aterrizar y recargar, listo para otra misión.
+Objetivo: un dron sale del barco, busca a los civiles en el agua, reconoce cada cara, guarda su posición (en la imagen, en metros locales y en GPS) sin contar dos veces a nadie, y vuelve a la plataforma verde del barco a aterrizar. **La simulación no tiene batería, así que no hay recarga** (decisión del 2026-11-29): la misión termina al aterrizar.
 
 Los datos del simulador en los que se basa este plan están en [`ENTORNO.md`](ENTORNO.md).
 
@@ -10,12 +10,12 @@ Los datos del simulador en los que se basa este plan están en [`ENTORNO.md`](EN
 
 ```
  EN_BARCO ──despegar──▶ DESPEGUE ──h = h_busq──▶ TRANSITO ──llega a la pista GPS──▶ BARRIDO
-    ▲                                                                                 │  ▲
-    │                                                               candidato nuevo   │  │ registrado o descartado
-    │                                                                                 ▼  │
- RECARGA ◀── ATERRIZAJE ◀── APROX_BARCO ◀── REGRESO ◀── barrido completo,      APROXIMACION ──▶ CONFIRMACION
-  (espera                    (servo visual    (ir a la      o batería baja           (centrar y bajar   (Haar en la ROI
-   otra misión)               sobre el verde)  pose del barco)                        a h_conf)          enderezada)
+ (plataforma                                                                          │  ▲
+  verde)                                                            candidato nuevo   │  │ registrado o descartado
+                                                                                      ▼  │
+ FIN ◀── ATERRIZAJE ◀── APROX_BARCO ◀── REGRESO ◀── barrido completo           APROXIMACION ──▶ CONFIRMACION
+ (informe)              (servo visual    (ir a la      o tiempo máximo          (centrar y bajar   (Haar en la ROI
+                         sobre el verde)  pose del barco)                        a h_conf)          enderezada)
 ```
 
 | Estado | Qué hace | Termina cuando |
@@ -27,11 +27,10 @@ Los datos del simulador en los que se basa este plan están en [`ENTORNO.md`](EN
 | `CONFIRMACION` | Endereza la ROI y pasa Haar en *N* fotogramas seguidos; si hace falta, compara puntos de interés | *k* de *N* fotogramas con cara → civil; ninguno → objeto descartado |
 | `REGRESO` | Sube a `h_busq` y vuelve a la pose guardada del barco | Encima del barco |
 | `APROX_BARCO` | Servo visual sobre la mancha verde (0, 255, 0) y bajada | Plataforma centrada a < 1 m de altura |
-| `ATERRIZAJE` / `RECARGA` | Aterriza y espera; publica el informe de la misión | Llega una orden de nueva misión (servicio o topic) |
+| `ATERRIZAJE` / `FIN` | Aterriza en la plataforma, desarma y publica el informe de la misión (civiles con coordenadas) | Dron en tierra |
 
 **Condiciones de seguridad, válidas en cualquier estado:**
 
-- Batería por debajo del umbral de regreso, estimado con la distancia al barco y el consumo. El dron **no tiene batería simulada** (Fase 0), así que el nodo lleva su propio modelo de consumo según el tiempo y la velocidad.
 - Se pierde la imagen o la pose más de 1 s: el dron se queda quieto.
 - Tiempo máximo de misión.
 
@@ -140,7 +139,7 @@ Para cada civil se guarda: id, (u, v) en el fotograma de confirmación, (E, N) l
 
 El nodo escribe un CSV por vuelo en `logs/`, como en el proyecto 1, con esta información en cada fotograma:
 
-- Tiempo, estado, pose (E, N, h, roll, pitch, yaw), velocidad y batería.
+- Tiempo, estado, pose (E, N, h, roll, pitch, yaw) y velocidad.
 - Número de manchas, candidatos y caras encontradas.
 - Milisegundos de cada etapa: máscara, componentes, enderezado, Haar y descriptores.
 
@@ -151,7 +150,7 @@ Herramientas de análisis previstas (`tools/`):
 | Herramienta | Qué hace |
 |---|---|
 | `mapa_vuelo.py` | Dibuja la trayectoria, la zona cubierta y las detecciones sobre el mapa, junto a la posición real de los civiles (sacada del `.world`, **solo para evaluar**). |
-| `informe_vuelo.py` | Calcula las métricas: civiles encontrados de 6, error de posición en metros (media y máximo), falsos positivos, duplicados, tiempo de misión, batería usada y ms por fotograma. |
+| `informe_vuelo.py` | Calcula las métricas: civiles encontrados de 6, error de posición en metros (media y máximo), falsos positivos, duplicados, tiempo de misión y ms por fotograma. |
 | `calibrar_agua.py` | Saca histogramas HSV de fotogramas guardados para fijar los umbrales de la máscara. |
 | `vuelo.sh` | Copia `ros2_ws` al contenedor, compila, lanza el nodo y recoge los logs (como `vuelta.sh` en el proyecto 1). |
 
@@ -183,11 +182,11 @@ Lo que no depende de ROS va en una biblioteca aparte, para **probarlo sin simula
 | Fase | Contenido | Entregable / medida |
 |---|---|---|
 | **0. Reconocimiento** ✔ *(2026-11-29)* | `tools/sim_local.sh` (mundo y dron sin la web), sonda de topics y vuelo de reconocimiento (`tools/sondas/`): ejes, centro y focal de la cámara, colores, velocidades, despegue y aterrizaje. Prueba rápida de Haar. | ENTORNO.md comprobado; 13 capturas a 3–20 m en `datos/capturas/`; `logs/fase0_vuelo_telemetria.csv`. |
-| **1. Segmentación** | Calibrar la máscara de agua con capturas reales. Componentes conexas, filtro por área según la altura y clasificación (civil, plataforma, otro). | Precisión y exhaustividad de los candidatos en las capturas. ms por fotograma. |
+| **1. Segmentación** ✔ *(2026-11-29)* | Calibrar la máscara de agua con capturas reales. Componentes conexas, filtro por área según la altura y clasificación (civil, plataforma, otro). | Capturas: 11/11 civiles enteros, 0 falsos positivos. **En vivo (barrido a 12 m, 10 497 fotogramas):** 6/6 civiles vistos, 0 detecciones falsas, error de posición de 0.11–0.22 m (por un desfase de 170 ms entre la pose y la imagen, ya corregido), 1.1 ms por fotograma (§9). |
 | **2. Caras** | Enderezado, corrección ×0.71 y Haar en la ROI. Comparar con la imagen entera y con los planes B (LBP, DNN). Altura máxima a la que se confirma la cara. | Tabla de aciertos según la altura y el giro (sintética y real). ms por etapa. Elegir `h_conf`. |
 | **3. Geometría y registro** | Píxel → ENU → GPS con la corrección de inclinación. Registro sin repetir. Validar sobre la plataforma y sobre los civiles. | Error de posición < 0.5 m. Cero duplicados al pasar dos veces. |
 | **4. Misión completa** | Máquina de estados, patrón de búsqueda, servo visual, regreso y aterrizaje en la plataforma verde. | 6 de 6 civiles, error medio, tiempo de misión, aterrizaje a < 0.3 m del centro. |
-| **5. Robustez** | Mover los civiles (copia del `.world` con posiciones aleatorias) y cambiar la pista GPS y la altura. Batería baja a media misión: regresar, recargar y reanudar. Repetir *N* misiones. | Fiabilidad sobre *N* misiones (como las tandas del proyecto 1). |
+| **5. Robustez** | Mover los civiles (copia del `.world` con posiciones aleatorias) y cambiar la pista GPS y la altura. Repetir *N* misiones. | Fiabilidad sobre *N* misiones (como las tandas del proyecto 1). |
 | **6. Cierre** | Ajuste de parámetros con barridos, documentación y vídeo. Versión en un solo fichero para la web si la entrega lo pide. | README con resultados, ESTUDIO con figuras. |
 
 ---
@@ -197,7 +196,55 @@ Lo que no depende de ROS va en una biblioteca aparte, para **probarlo sin simula
 - **Haar con caras pintadas en un plano, estiradas y vistas desde arriba.** Sigue siendo el mayor riesgo. **La Fase 0 lo confirma:** sobre la imagen entera no encuentra la cara ni con ella derecha, y da falsos positivos en el agua. En la ROI encogida ×0.71 y ampliada ×2–3 sí la detecta a 4–5 m (ENTORNO §6). La Fase 2 lo mide en serio y compara con los planes B (§2.3).
 - **El color del agua:** la Fase 0 la ve estable. La máscara adaptativa (§2.1) queda como reserva.
 - ~~Marco de referencia y origen del despegue~~: resuelto en la Fase 0 (`earth` = mundo de Gazebo, ENU, agua en z = 0).
-- **La pose inicial que manda la web** no se conoce (`sim_local.sh` usa 0, 0, 1.4). La misión guarda como «casa» la pose del despegue y no depende de ella.
-- **Batería:** confirmado que no hay plugin. El nodo lleva su propio modelo de consumo (por tiempo y velocidad) y lo publica como `sensor_msgs/BatteryState` para la telemetría.
+- **Pose inicial:** confirmado por el usuario desde la web: el dron aparece sobre la plataforma verde del barco. Aun así, la misión guarda como «casa» la pose del despegue.
+- ~~Batería y recarga~~: la simulación no tiene batería, así que se omiten la recarga y el regreso por batería baja (decisión del usuario, 2026-11-29).
 - **«Volver a trabajar si se requiere»:** hay que decidir la interfaz (un servicio `~/nueva_mision` con la zona o la pista GPS) y si la segunda misión debe saltarse los civiles ya registrados.
 - **Entrega:** ¿paquete propio o fichero único en el editor de Unibotics? No cambia el diseño, solo el empaquetado final.
+
+---
+
+## 9. Resultados · Fase 1 (segmentación)
+
+**Código** (`ros2_ws/src/rescue_drone/`):
+
+| Fichero | Qué hace |
+|---|---|
+| `segmentacion.{hpp,cpp}` | Biblioteca sin ROS. Usa tres máscaras HSV (agua, cuerpo y verde) y una de piel. Invierte la del agua y le aplica una apertura 3×3. Después saca las componentes conexas y, dentro de la caja de cada mancha, mide las fracciones de cuerpo, piel y verde, el eje (momentos) y el alargamiento (`minAreaRect`), y la cabeza (centroide de la piel). Con eso clasifica en civil, plataforma u otro, usando el área esperada a la altura *h*. |
+| `proyeccion.hpp` | Píxel ↔ (E, N), con el dron nivelado. |
+| `evaluacion.{hpp,cpp}`, `evaluar_segmentacion.cpp` | Compara con la verdad proyectada desde el `.world` (`tools/verdad_capturas.py`, solo para medir). |
+| `segmentacion_node.cpp` | Nodo **pasivo** (no manda nada al dron). Publica la imagen anotada en `/webgui/image_debug_right` y la máscara en `_left`. Escribe CSV por fotograma y por mancha (con E y N estimados) y guarda un fotograma cada 2 s con su pose. |
+| `test/test_segmentacion.cpp` | 5 pruebas gtest: las capturas reales, la plataforma en la vertical del dron, un civil sintético girado de 0 a 330° a 8, 12 y 16 m, solo agua, y la proyección ida y vuelta. |
+
+**Decisiones:**
+
+- **El cuerpo se segmenta por su propio color** (H 50–70, S 15–45), además de quitar el agua. Así el barco (gris neutro, S ≈ 0, y oscuro) no se confunde con un civil aunque sea alargado.
+- **La dirección de la cabeza** se toma del centroide de la mancha al centroide de la piel. No hace falta resolver la duda de 180° del eje de momentos.
+- **Una mancha que toca el borde** solo se descarta si es demasiado grande. Los trozos de un civil cortado cuentan como fragmentos, no como falsos positivos: la misión los confirma al acercarse.
+
+**Resultado sin simulador** (`tools/compilar.sh test`, 13 capturas de la Fase 0, OpenCV 4.5.4 en C++, Release):
+
+| Medida | Valor |
+|---|---|
+| Civiles enteros encontrados | **11 / 11** (de 8 a 20 m) |
+| Falsos positivos | **0** |
+| Plataforma | **4 / 4**, centro a < 3 px de la vertical del dron |
+| Error de posición del centroide | ≤ 0.24 m |
+| Error de la dirección de la cabeza | ≤ 5.1° en capturas reales; < 20° en los 36 casos sintéticos |
+| Tiempo | **0.55–0.8 ms por fotograma a 8–20 m**; 1–2 ms a 3–5 m; 5 ms con el barco llenando la imagen a 3 m |
+
+**En vivo** (2026-11-29, simulación lanzada por el usuario desde la web). `tools/vuelo.sh barrido` hizo un zigzag a 12 m: 4 calles de 40 m alrededor de la pista GPS, a 1.3 m/s. Duró 338 s, y el dron despegó y aterrizó en la plataforma. El nodo segmentó **todos** los fotogramas (`tools/analizar_vuelo.py`):
+
+![Mapa de detecciones del barrido](img/fase1_mapa_detecciones.png)
+
+| Medida | Valor |
+|---|---|
+| Fotogramas | 10 497 a 30.3 Hz; **1.08 ms de media**, 7.4 ms en el p99 y 17 ms como máximo (con el barco llenando la imagen a poca altura). El presupuesto es de 33 ms. |
+| Civiles vistos | **6 / 6**, cada uno entero en 244–290 fotogramas |
+| Detecciones de civil a > 2 m de un civil real | **0** de 1561 |
+| Error de posición (E, N) | **0.11–0.22 m de media** por civil, p95 ≤ 0.27 m |
+| Evaluación de los 173 fotogramas guardados | 22/22 civiles enteros, 0 falsos positivos, 30/30 plataforma, cabeza ≤ 6° |
+| Manchas «otro» lejos del barco | 469. Todas tocan el borde y son casi solo piel: cabezas cortadas, bien descartadas. |
+
+**Hallazgo: desfase pose–imagen de ~170 ms.** El error no era aleatorio: iba **solo en la dirección de vuelo**, con +0.2 m en la calle hacia el Este y −0.15 m en la calle hacia el Oeste. El ajuste ΔE = 0.02 + 0.17–0.19·v_E dice que la última pose recibida va unos 5 fotogramas por delante de la imagen. Descontado eso, el sesgo es de **0.02 m**. **Corregido:** el nodo guarda un historial de poses (`HistorialPoses`) y usa la pose interpolada en el sello de la imagen. También registra el desfase medido (`desfase_pose_ms`). Queda por comprobarlo en el próximo vuelo.
+
+Los 17 fotogramas del barrido con civiles enteros están en `datos/capturas_barrido12/` y forman parte de las pruebas: 7 gtest pasan.

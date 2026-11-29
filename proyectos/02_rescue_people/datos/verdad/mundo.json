@@ -1,0 +1,14 @@
+{
+  "_nota": "Posiciones del .world (rescue_people_harmonic.world). SOLO para evaluar: el algoritmo no las usa nunca.",
+  "civiles": [
+    {"id": 1, "x": 35, "y": -35, "yaw": -1.57},
+    {"id": 2, "x": 42, "y": -40, "yaw": 0.57},
+    {"id": 3, "x": 32, "y": -39, "yaw": 2.57},
+    {"id": 4, "x": 40, "y": -34, "yaw": 0.0},
+    {"id": 5, "x": 25, "y": -35, "yaw": 1.11},
+    {"id": 6, "x": 37, "y": -31, "yaw": -1.0}
+  ],
+  "plataforma": {"x": 0, "y": 0, "z": 1.35, "lado": 0.9},
+  "civil_tam": [1.5, 3.0],
+  "camara": {"f": 283.0, "cx": 160.0, "cy": 120.0, "w": 320, "h": 240}
+}

@@ -1,0 +1,279 @@
+{
+ "ejes_origen_h5": {
+  "altura": 5.0,
+  "civiles": [],
+  "plataforma": {
+   "u": 159.6,
+   "v": 120.2,
+   "vis": "entero"
+  }
+ },
+ "ejes_x+2_h5": {
+  "altura": 5.0,
+  "civiles": [],
+  "plataforma": null
+ },
+ "ejes_y+2_h5": {
+  "altura": 5.0,
+  "civiles": [],
+  "plataforma": null
+ },
+ "ejes_yaw90_h5": {
+  "altura": 5.02,
+  "civiles": [],
+  "plataforma": {
+   "u": 160.0,
+   "v": 114.7,
+   "vis": "entero"
+  }
+ },
+ "barco_h10": {
+  "altura": 10.1,
+  "civiles": [],
+  "plataforma": {
+   "u": 159.8,
+   "v": 120.0,
+   "vis": "entero"
+  }
+ },
+ "civiles_h20": {
+  "altura": 20.02,
+  "civiles": [
+   {
+    "id": 1,
+    "u": 152.1,
+    "v": 99.8,
+    "u_cabeza": 152.1,
+    "v_cabeza": 84.2,
+    "vis": "entero",
+    "px_por_m": 14.14
+   },
+   {
+    "id": 2,
+    "u": 222.7,
+    "v": 0.8,
+    "u_cabeza": 209.6,
+    "v_cabeza": 9.2,
+    "vis": "parcial",
+    "px_por_m": 14.14
+   },
+   {
+    "id": 3,
+    "u": 208.7,
+    "v": 142.2,
+    "u_cabeza": 221.7,
+    "v_cabeza": 150.6,
+    "vis": "entero",
+    "px_por_m": 14.14
+   },
+   {
+    "id": 4,
+    "u": 137.9,
+    "v": 29.1,
+    "u_cabeza": 122.4,
+    "v_cabeza": 29.1,
+    "vis": "entero",
+    "px_por_m": 14.14
+   },
+   {
+    "id": 5,
+    "u": 152.2,
+    "v": 241.2,
+    "u_cabeza": 145.3,
+    "v_cabeza": 255.1,
+    "vis": "parcial",
+    "px_por_m": 14.14
+   },
+   {
+    "id": 6,
+    "u": 95.5,
+    "v": 71.6,
+    "u_cabeza": 87.1,
+    "v_cabeza": 58.5,
+    "vis": "entero",
+    "px_por_m": 14.14
+   }
+  ],
+  "plataforma": null
+ },
+ "civiles_h15": {
+  "altura": 14.89,
+  "civiles": [
+   {
+    "id": 1,
+    "u": 150.3,
+    "v": 91.2,
+    "u_cabeza": 150.3,
+    "v_cabeza": 70.3,
+    "vis": "entero",
+    "px_por_m": 19.01
+   },
+   {
+    "id": 3,
+    "u": 226.3,
+    "v": 148.2,
+    "u_cabeza": 243.9,
+    "v_cabeza": 159.6,
+    "vis": "entero",
+    "px_por_m": 19.01
+   },
+   {
+    "id": 4,
+    "u": 131.3,
+    "v": -3.8,
+    "u_cabeza": 110.4,
+    "v_cabeza": -3.8,
+    "vis": "parcial",
+    "px_por_m": 19.01
+   },
+   {
+    "id": 6,
+    "u": 74.3,
+    "v": 53.2,
+    "u_cabeza": 63.0,
+    "v_cabeza": 35.6,
+    "vis": "entero",
+    "px_por_m": 19.01
+   }
+  ],
+  "plataforma": null
+ },
+ "civiles_h10": {
+  "altura": 9.89,
+  "civiles": [
+   {
+    "id": 1,
+    "u": 145.7,
+    "v": 76.9,
+    "u_cabeza": 145.7,
+    "v_cabeza": 45.4,
+    "vis": "entero",
+    "px_por_m": 28.61
+   },
+   {
+    "id": 3,
+    "u": 260.2,
+    "v": 162.7,
+    "u_cabeza": 286.6,
+    "v_cabeza": 179.8,
+    "vis": "entero",
+    "px_por_m": 28.61
+   },
+   {
+    "id": 6,
+    "u": 31.3,
+    "v": 19.7,
+    "u_cabeza": 14.3,
+    "v_cabeza": -6.8,
+    "vis": "parcial",
+    "px_por_m": 28.61
+   }
+  ],
+  "plataforma": null
+ },
+ "civiles_h8": {
+  "altura": 7.9,
+  "civiles": [
+   {
+    "id": 1,
+    "u": 141.9,
+    "v": 66.6,
+    "u_cabeza": 141.9,
+    "v_cabeza": 27.2,
+    "vis": "entero",
+    "px_por_m": 35.84
+   },
+   {
+    "id": 3,
+    "u": 285.3,
+    "v": 174.2,
+    "u_cabeza": 318.4,
+    "v_cabeza": 195.5,
+    "vis": "parcial",
+    "px_por_m": 35.84
+   },
+   {
+    "id": 6,
+    "u": -1.4,
+    "v": -5.1,
+    "u_cabeza": -22.7,
+    "v_cabeza": -38.2,
+    "vis": "parcial",
+    "px_por_m": 35.84
+   }
+  ],
+  "plataforma": null
+ },
+ "face1_h5": {
+  "altura": 4.88,
+  "civiles": [
+   {
+    "id": 1,
+    "u": 160.0,
+    "v": 122.4,
+    "u_cabeza": 160.0,
+    "v_cabeza": 58.6,
+    "vis": "entero",
+    "px_por_m": 57.95
+   },
+   {
+    "id": 3,
+    "u": 391.7,
+    "v": 296.3,
+    "u_cabeza": 445.3,
+    "v_cabeza": 330.8,
+    "vis": "parcial",
+    "px_por_m": 57.95
+   },
+   {
+    "id": 6,
+    "u": -71.7,
+    "v": 6.4,
+    "u_cabeza": -106.2,
+    "v_cabeza": -47.3,
+    "vis": "parcial",
+    "px_por_m": 57.95
+   }
+  ],
+  "plataforma": null
+ },
+ "face1_h4": {
+  "altura": 3.92,
+  "civiles": [
+   {
+    "id": 1,
+    "u": 160.5,
+    "v": 119.5,
+    "u_cabeza": 160.4,
+    "v_cabeza": 40.1,
+    "vis": "parcial",
+    "px_por_m": 72.18
+   }
+  ],
+  "plataforma": null
+ },
+ "face1_h3": {
+  "altura": 2.92,
+  "civiles": [
+   {
+    "id": 1,
+    "u": 160.3,
+    "v": 119.3,
+    "u_cabeza": 160.2,
+    "v_cabeza": 12.7,
+    "vis": "parcial",
+    "px_por_m": 96.93
+   }
+  ],
+  "plataforma": null
+ },
+ "barco_h3": {
+  "altura": 2.89,
+  "civiles": [],
+  "plataforma": {
+   "u": 161.3,
+   "v": 119.9,
+   "vis": "entero"
+  }
+ }
+}

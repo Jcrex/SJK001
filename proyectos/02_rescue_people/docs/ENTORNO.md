@@ -16,9 +16,11 @@ Datos sacados de la imagen `jderobot/robotics-backend:latest` y de la [página d
 | `/resources/exercises/rescue_people/haarcascade_frontalface_default.xml` | Clasificador Haar del ejercicio. |
 | `/usr/local/lib/python3.10/dist-packages/robotics_application_manager/` | El gestor (RAM). La web le manda la escena, el *launch* del robot y la pose inicial; después quita la pausa. |
 
-En el contenedor hay **OpenCV 4.5.5** (Python) / 4.5.4 (C++), `colcon`, `g++`, `cmake`, `cv_bridge`, `image_transport`, `tf2_geometry_msgs`, `geographic_msgs`, **GeographicLib** y `as2_motion_reference_handlers` (C++).
+En el contenedor hay **OpenCV 4.5.5** en Python (pip) y **4.5.4** en C++ (paquetes del sistema; no hay bibliotecas 4.5.5 de C++). **El clasificador Haar es el mismo fichero** en los tres sitios (md5 `a03f92a7…` en `/resources/exercises/rescue_people/`, `cv2/data/` y `/usr/share/opencv4/haarcascades/`), y `detectMultiScale` funciona igual en 4.5.4 y 4.5.5. Además hay `colcon`, `g++`, `cmake`, `cv_bridge`, `image_transport`, `tf2_geometry_msgs`, `geographic_msgs`, **GeographicLib** y `as2_motion_reference_handlers` (C++).
 
-**Lanzarlo sin la web:** `tools/sim_local.sh` hace lo mismo que el gestor: lanza el mundo, después el dron (por defecto en 0, 0, 1.4, sobre la plataforma) y quita la pausa con `gz service … /world/default/control 'pause: false'`. La pose inicial que manda la web no se conoce, pero el código no debe depender de ella: la misión toma como «casa» la pose del despegue.
+**Lanzado desde la web** ✔ (comprobado el 2026-11-29): el gestor ejecuta `quadrotor.launch.py x:=0 y:=0 z:=1.45 … entity:=drone` (el dron aparece **sobre la plataforma verde**) y abre además `gz sim -g` con la vista `visualization/rescue_people.config`. El mundo queda **en pausa** (reloj en 0) hasta que se pulsa play. Los procesos usan el **RMW por defecto (Fast DDS)**: nuestros nodos no deben fijar `RMW_IMPLEMENTATION`.
+
+**Lanzarlo sin la web** (solo si el usuario lo pide): `tools/sim_local.sh` hace lo mismo que el gestor: lanza el mundo, después el dron (por defecto en 0, 0, 1.4, sobre la plataforma) y quita la pausa con `gz service … /world/default/control 'pause: false'`. La pose inicial que manda la web no se conoce, pero el código no debe depender de ella: la misión toma como «casa» la pose del despegue.
 
 ## 2. El mundo
 
@@ -82,7 +84,7 @@ A 20 m caben 5 de los 6 civiles en una sola imagen (`datos/capturas/civiles_h20.
 | Velocidad vertical máxima | 1.0 m/s |
 | Error de altura en reposo | **≈ −0.1 m** (control P sin integral: 9.89 m al pedir 10). |
 | Aterrizaje desde 3 m | 7.3 s. Queda en z = 1.405, encima de la plataforma. |
-| Batería | **No hay** topic ni plugin: hay que simularla en el nodo. |
+| Batería | **No hay** topic ni plugin. La misión no incluye recarga. |
 
 ## 4. Interfaz ROS 2 ✔
 
@@ -115,7 +117,7 @@ A 20 m caben 5 de los 6 civiles en una sola imagen (`datos/capturas/civiles_h20.
 ## 5. Cómo se ejecuta el código
 
 1. **Web de Unibotics (editor).** Fichero único con `#define USER_NODE` y `class UserNode : rclcpp::Node`. Sirve para la entrega final.
-2. **Paquete propio en el contenedor (para desarrollar).** `tools/sim_local.sh` (o la web) levanta la simulación. Después se copia `ros2_ws/` al contenedor con `docker cp`, se compila con `colcon build` y se ejecuta con `ros2 run`. Las sondas de Python de `tools/sondas/` se ejecutan igual (`docker cp` y `python3`).
+2. **Paquete propio en el contenedor (para desarrollar).** **El usuario levanta la simulación desde la web** (simulador local, play) y la sigue por las cámaras. `tools/sim_local.sh` solo se usa si lo pide expresamente. Después se copia `ros2_ws/` al contenedor con `docker cp`, se compila con `colcon build` y se ejecuta con `ros2 run`. Las sondas de Python de `tools/sondas/` se ejecutan igual (`docker cp` y `python3`).
 
 ## 6. Primeros datos de reconocimiento facial (Fase 0)
 

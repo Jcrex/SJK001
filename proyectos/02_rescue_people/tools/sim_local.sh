@@ -3,6 +3,9 @@
 # el mundo (Gazebo servidor, sin interfaz) y el dron con Aerostack2, igual que hace el
 # gestor de Robotics Academy (launcher_ros2_gz_api + launcher_robot_ros2_api).
 #
+# OJO: por defecto la simulación la lanza el usuario desde la web (play) para auditar el vuelo.
+# Este script solo se usa si lo pide expresamente.
+#
 #   tools/sim_local.sh [x y z yaw]   arranca (por defecto el dron sobre la plataforma: 0 0 1.4 0)
 #   tools/sim_local.sh stop          para el mundo y el dron
 #   tools/sim_local.sh estado        lista nodos y topics del dron
@@ -10,7 +13,7 @@
 # Los registros de los dos lanzamientos quedan en /tmp/rescue_{mundo,dron}.log del contenedor.
 set -euo pipefail
 C=robotics
-ENV='source /.env; export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp'
+ENV='source /.env'   # RMW por defecto (Fast DDS), como el gestor de la web
 DRI=$(docker exec $C bash -c 'ls /dev/dri | grep -m1 ^card')
 VGL="export VGL_DISPLAY=/dev/dri/$DRI; vglrun"
 
