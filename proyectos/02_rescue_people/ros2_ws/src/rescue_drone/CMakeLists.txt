@@ -19,21 +19,27 @@ find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs objdetect)
 # Biblioteca sin ROS: se prueba sin simulador.
 add_library(rescue_vision
   src/segmentacion.cpp
+  src/caras.cpp
+  src/registro.cpp
   src/evaluacion.cpp)
 target_include_directories(rescue_vision PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
-target_link_libraries(rescue_vision PUBLIC ${OpenCV_LIBS})
+find_library(GEOGRAPHIC_LIB NAMES Geographic REQUIRED)
+target_link_libraries(rescue_vision PUBLIC ${OpenCV_LIBS} ${GEOGRAPHIC_LIB})
 target_include_directories(rescue_vision SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
 
 add_executable(evaluar_segmentacion src/evaluar_segmentacion.cpp)
 target_link_libraries(evaluar_segmentacion rescue_vision)
 
+add_executable(evaluar_caras src/evaluar_caras.cpp)
+target_link_libraries(evaluar_caras rescue_vision)
+
 add_executable(segmentacion_node src/segmentacion_node.cpp)
 target_link_libraries(segmentacion_node rescue_vision)
 ament_target_dependencies(segmentacion_node rclcpp sensor_msgs geometry_msgs cv_bridge)
 
-install(TARGETS rescue_vision evaluar_segmentacion segmentacion_node
+install(TARGETS rescue_vision evaluar_segmentacion evaluar_caras segmentacion_node
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION lib/${PROJECT_NAME})

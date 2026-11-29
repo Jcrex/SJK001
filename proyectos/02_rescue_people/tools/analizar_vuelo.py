@@ -6,6 +6,8 @@ solo para evaluar). Dibuja el mapa de detecciones en docs/img/ (o --figura).
     uv run --with pandas --with numpy --with matplotlib python tools/analizar_vuelo.py [prefijo] [--figura RUTA]
 
 Sin prefijo, usa el vuelo más reciente de logs/.
+Además escribe logs/<prefijo>_civiles_estimados.json: los civiles que ha encontrado la PERCEPCIÓN
+(agrupando sus detecciones enteras, sin usar la verdad), para volver a ellos en el siguiente vuelo.
 """
 import argparse
 import json
@@ -59,6 +61,26 @@ def main():
     if len(mov) > 20:
         k, b = np.polyfit(mov.ve, mov.e_est - P[mov.id - 1, 0], 1)
         print(f"ΔE = {b:+.3f} + {k:.3f}·vE → desfase efectivo {k * 1000:.0f} ms")
+
+    # Civiles estimados solo con la percepción: agrupar detecciones enteras a < 2 m (voraz por densidad).
+    pts = c[["e_est", "n_est"]].values
+    libres = np.ones(len(pts), bool)
+    grupos = []
+    while libres.any():
+        idx = np.flatnonzero(libres)
+        vec = [(np.linalg.norm(pts[idx] - pts[i], axis=1) < 2.0).sum() for i in idx]
+        semilla = idx[int(np.argmax(vec))]
+        miembros = idx[np.linalg.norm(pts[idx] - pts[semilla], axis=1) < 2.0]
+        libres[miembros] = False
+        if len(miembros) >= 30:
+            e, n = np.median(pts[miembros], axis=0)
+            grupos.append({"id": len(grupos) + 1, "e": round(float(e), 2), "n": round(float(n), 2),
+                           "fotogramas": int(len(miembros))})
+    json.dump(grupos, open(logs / f"{pref}_civiles_estimados.json", "w"), indent=1)
+    print(f"civiles estimados por la percepción: {len(grupos)} → logs/{pref}_civiles_estimados.json")
+    for g in grupos:
+        dv = np.hypot(P[:, 0] - g["e"], P[:, 1] - g["n"]).min()
+        print(f"  #{g['id']}: E {g['e']:6.2f}  N {g['n']:6.2f}  ({g['fotogramas']} fotogramas; a {dv:.2f} m del real)")
 
     fig, ax = plt.subplots(1, 2, figsize=(12, 5.2), gridspec_kw={"width_ratios": [1.25, 1]})
     ax[0].plot(f.e, f.n, color="0.55", lw=1, label="trayectoria del dron")

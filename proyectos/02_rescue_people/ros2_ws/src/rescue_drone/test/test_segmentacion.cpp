@@ -5,6 +5,7 @@
 // RESCUE_DATOS apunta a datos/ del proyecto (lo fija CMake).
 #include "rescue_drone/evaluacion.hpp"
 #include "rescue_drone/proyeccion.hpp"
+#include "rescue_drone/registro.hpp"
 #include "rescue_drone/segmentacion.hpp"
 
 #include <gtest/gtest.h>
@@ -187,4 +188,65 @@ TEST(Proyeccion, HistorialInterpolaEnElSelloDeLaImagen)
   EXPECT_NEAR(h.en(99.0).e, 2.0, 1e-9);   // después: la última
   h.agregar(0.05, {7, 7, 7, 0});          // el reloj vuelve atrás: se reinicia
   EXPECT_NEAR(h.en(3.0).e, 7.0, 1e-9);
+}
+
+TEST(Proyeccion, ConInclinacionIdaYVuelta)
+{
+  const rescue::Camara c;
+  for (double roll : {0.0, 0.05, -0.08}) {
+    for (double pitch : {0.0, 0.07, -0.04}) {
+      for (double yaw : {0.0, 1.2, -2.8}) {
+        const rescue::PoseDron p{30.0, -20.0, 12.0, yaw, roll, pitch};
+        double u, v;
+        rescue::en_a_pixel(33.0, -18.5, p, c, u, v);
+        const auto q = rescue::pixel_a_en(u, v, p, c);
+        EXPECT_NEAR(q.e, 33.0, 1e-9);
+        EXPECT_NEAR(q.n, -18.5, 1e-9);
+      }
+    }
+  }
+  // Morro abajo (pitch > 0): la cámara ventral mira hacia atrás; el centro de la imagen ve un punto
+  // h·tan(pitch) por detrás del dron (Fase 2: el error de suponerlo nivelado era 1.06·h·tan(pitch)).
+  const double h = 12.0, th = 0.05;
+  const auto q = rescue::pixel_a_en(160, 120, {0, 0, h, 0, 0, th}, c);
+  EXPECT_NEAR(q.e, -h * std::tan(th), 1e-9);
+  EXPECT_NEAR(q.n, 0.0, 1e-9);
+}
+
+TEST(Registro, DosPasadasSinRepetirYVotacion)
+{
+  rescue::RegistroCiviles reg;
+  const std::vector<std::pair<double, double>> reales{{35, -35}, {42, -40}, {37, -31}};
+  int t = 0;
+  for (int pasada = 0; pasada < 2; ++pasada) {
+    for (int f = 0; f < 10; ++f, ++t) {
+      std::vector<rescue::Observacion> obs;
+      for (size_t i = 0; i < reales.size(); ++i) {
+        const double ruido = 0.2 * std::sin(1.7 * t + i);
+        // El civil 2 nunca muestra cara: no debe confirmarse.
+        const bool cara = i != 1 && (f % 4 != 3);
+        obs.push_back({t * 0.1, reales[i].first + ruido, reales[i].second - ruido, cara, 160, 120, 10});
+      }
+      reg.actualizar(obs);
+    }
+  }
+  EXPECT_EQ(reg.confirmados(), 2);
+  EXPECT_EQ(reg.civiles().size(), 3u);  // tres pistas, ninguna duplicada en la segunda pasada
+  for (const auto & c : reg.civiles()) {
+    if (!c.confirmado) {continue;}
+    double dmin = 1e9;
+    for (const auto & r : reales) {dmin = std::min(dmin, std::hypot(c.e - r.first, c.n - r.second));}
+    EXPECT_LT(dmin, 0.15);
+  }
+}
+
+TEST(Registro, GpsDeLaPistaDelEnunciado)
+{
+  // La pista (40°16'47.23" N, 3°49'01.78" W) cae en E 40.6, N −29.9 respecto al barco (ENTORNO §2).
+  rescue::RegistroCiviles reg;
+  double lat, lon;
+  reg.a_gps(40.6, -29.9, lat, lon);
+  EXPECT_NEAR(lat, 40.0 + 16.0 / 60 + 47.23 / 3600, 0.05 / 3600);
+  EXPECT_NEAR(lon, -(3.0 + 49.0 / 60 + 1.78 / 3600), 0.05 / 3600);
+  EXPECT_EQ(rescue::RegistroCiviles::gps_dms(lat, lon).rfind("40°16'47.2", 0), 0u);  // prefijo (° ocupa 2 bytes)
 }

@@ -2,7 +2,7 @@
 
 Ejercicio [**Rescue People**](https://jderobot.github.io/RoboticsAcademy/exercises/Drones/rescue_people) de JdeRobot Robotics Academy: un cuadricóptero (Aerostack2 sobre Gazebo Harmonic, ROS 2 Humble) sale de un barco y busca a los supervivientes en el agua con la cámara ventral. Tiene que reconocer sus caras, guardar sus coordenadas sin contar dos veces a nadie y volver a la plataforma verde del barco a aterrizar (no hay batería en la simulación, así que no hay recarga).
 
-**Estado:** Fases 0 (reconocimiento) y 1 (segmentación en C++) terminadas. En vivo, el barrido a 12 m vio a los 6 civiles con 0 detecciones falsas, 0.11–0.22 m de error y 1.1 ms por fotograma. Sigue la Fase 2 (caras). Implementación en **C++ con ROS 2 y OpenCV**.
+**Estado:** Fases 0–2 terminadas. En vivo, un barrido a 12 m **confirma los 6 civiles por su cara, sin repetir y sin bajar**: 0.09–0.23 m de error, con coordenadas en Este/Norte, GPS y el píxel de la cámara. Siguen la Fase 3 (registro e identidad) y la Fase 4 (misión completa y estrategias de búsqueda).
 
 ![Civiles vistos por la cámara ventral a 20, 15, 10 y 8 m](docs/img/fase0_civiles_alturas.png)
 
@@ -23,7 +23,8 @@ Quitar el agua por color, quedarse con las manchas (submatrices), y en cada una 
 |---|---|
 | `ros2_ws/src/rescue_drone/` | Paquete ROS 2 (ament_cmake). Biblioteca sin ROS (segmentación, caras, proyección, registro, patrón) + nodo de misión. |
 | `tools/compilar.sh` | Compila el paquete en el contenedor; `test` pasa gtest y el evaluador sobre `datos/capturas`; `eval DIR` evalúa otro conjunto. |
-| `tools/vuelo.sh` | Con la simulación lanzada desde la web: `barrido` (nodo de segmentación + vuelo en zigzag), `nodo`, `parar`. No lanza nunca la simulación. |
+| `tools/vuelo.sh` | Con la simulación lanzada desde la web: `barrido` (nodo + zigzag), `caras` (nodo + bajada sobre cada civil estimado), `nodo`, `parar`. No lanza nunca la simulación, y al salir para el vuelo y el nodo. |
+| `tools/analizar_caras.py` | Fase 2: acierto de la cara según la altura, el giro y la cascada (reproyecta con la actitud). |
 | `tools/analizar_vuelo.py` | Análisis de un vuelo: civiles vistos, error de posición, falsos, tiempos, desfase y mapa. |
 | `tools/verdad_capturas.py` | Verdad de referencia de unas capturas (proyecta el `.world`; solo para evaluar). |
 | `tools/sim_local.sh` | Lanza el mundo y el dron sin la web. **Solo si se pide expresamente**: la simulación la lanza el usuario desde la web. |

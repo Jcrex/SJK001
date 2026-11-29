@@ -6,9 +6,8 @@ de cada captura (puntos.json). Escribe en el directorio de capturas:
     capturas.csv  nombre,e,n,z,roll,pitch,yaw          (pose de cada captura, para el C++)
     verdad.csv    nombre,tipo,id,u,v,u_cab,v_cab,vis,px_por_m  (civiles y plataforma, para el C++)
 
-Cámara ventral (comprobado en la Fase 0): con yaw ψ,
-    x_b =  cosψ·dE + sinψ·dN    (delante)      v = cy − x_b·f/h
-    y_b = −sinψ·dE + cosψ·dN    (izquierda)    u = cx − y_b·f/h
+Cámara ventral (Fase 0): arriba en la imagen = +x del cuerpo, izquierda = +y; el punto se pasa al cuerpo con
+la actitud completa (Fase 2: la inclinación desplaza la imagen h·tan θ) y  u = cx − f·y_b/prof, v = cy − f·x_b/prof.
 El civil y su cabeza: la cabeza está en el eje +y local del plano girado con su yaw, a ~1.1 m del centro.
 
     python3 tools/verdad_capturas.py [--dir datos/capturas]
@@ -24,12 +23,14 @@ RADIO_CIVIL_M = 1.68    # semidiagonal del plano de 1.5 × 3 m
 
 
 def proyectar(e, n, z_obj, pose, rpy, cam):
-    de, dn = e - pose[0], n - pose[1]
-    h = pose[2] - z_obj
-    psi = rpy[2]
-    xb = math.cos(psi) * de + math.sin(psi) * dn
-    yb = -math.sin(psi) * de + math.cos(psi) * dn
-    return cam["cx"] - yb * cam["f"] / h, cam["cy"] - xb * cam["f"] / h, h
+    """Punto (e, n, z_obj) → píxel, con la actitud completa (R = Rz·Ry·Rx, cuerpo FLU; ver proyeccion.hpp)."""
+    x, y, z = e - pose[0], n - pose[1], z_obj - pose[2]
+    ro, pi, ya = rpy
+    x, y = math.cos(ya) * x + math.sin(ya) * y, -math.sin(ya) * x + math.cos(ya) * y        # Rz^T
+    x, z = math.cos(pi) * x - math.sin(pi) * z, math.sin(pi) * x + math.cos(pi) * z        # Ry^T
+    y, z = math.cos(ro) * y + math.sin(ro) * z, -math.sin(ro) * y + math.cos(ro) * z       # Rx^T
+    prof = -z
+    return cam["cx"] - cam["f"] * y / prof, cam["cy"] - cam["f"] * x / prof, pose[2] - z_obj
 
 
 def visibilidad(u, v, r_px, cam):

@@ -4,6 +4,7 @@
 #
 #   tools/compilar.sh            compila
 #   tools/compilar.sh test       compila + gtest + evaluador sobre datos/capturas (anotadas → logs/eval_capturas/)
+#   tools/compilar.sh caras [DIR...]  evaluador de caras (Fase 2) con varias cascadas (→ logs/eval_caras/)
 #   tools/compilar.sh eval DIR   evaluador sobre otro directorio de capturas del contenedor o local (con capturas.csv y verdad.csv)
 #
 # En el contenedor: /tmp/rescue/{ros2_ws,datos} (misma estructura que el proyecto).
@@ -29,6 +30,20 @@ case "${1:-}" in
     rm -rf logs/eval_capturas && mkdir -p logs
     docker cp $C:$R/eval logs/eval_capturas >/dev/null
     echo "Imágenes anotadas y resumen.csv en logs/eval_capturas/"
+    ;;
+  caras)
+    shift
+    H=/usr/share/opencv4/haarcascades; L=/usr/share/opencv4/lbpcascades
+    CASC="/resources/exercises/rescue_people/haarcascade_frontalface_default.xml,$H/haarcascade_frontalface_alt2.xml,$H/haarcascade_frontalface_alt_tree.xml,$L/lbpcascade_frontalface_improved.xml"
+    DIRS=("$R/datos/capturas" "$R/datos/capturas_barrido12")
+    for d in "$@"; do
+      b=$(basename "$d"); docker exec $C rm -rf "$R/extra/$b"; docker exec $C mkdir -p $R/extra
+      docker cp "$d" $C:$R/extra/$b >/dev/null; DIRS+=("$R/extra/$b")
+    done
+    docker exec $C bash -c "rm -rf $R/eval_caras && mkdir -p $R/eval_caras"
+    docker exec $C $R/ros2_ws/build/rescue_drone/evaluar_caras $R/eval_caras "$CASC" "${DIRS[@]}"
+    rm -rf logs/eval_caras; docker cp $C:$R/eval_caras logs/eval_caras >/dev/null
+    echo "CSV y ROIs enderezadas en logs/eval_caras/"
     ;;
   eval)
     D="$2"

@@ -3,6 +3,8 @@
 # y, si se pide, un vuelo de recogida de datos. NUNCA lanza la simulación: si no está en marcha, avisa.
 #
 #   tools/vuelo.sh barrido [args de vuelo_barrido.py]   nodo + vuelo en zigzag; al acabar recoge los logs
+#   tools/vuelo.sh caras [civiles.json] [args]          nodo + bajada sobre cada civil estimado (Fase 2);
+#                                                       por defecto, los estimados del último barrido
 #   tools/vuelo.sh nodo                                 solo el nodo (en segundo plano); el dron lo mueves tú
 #   tools/vuelo.sh parar                                para el nodo y recoge los logs en logs/
 #
@@ -19,6 +21,13 @@ comprobar_sim() {
     echo "No veo /drone/ventral_cam/image_raw: pulsa play en la web (Rescue People, simulador local) y vuelve a lanzar." >&2
     exit 1
   fi
+}
+
+# Si el script se interrumpe (o la web cierra la simulación), no dejar el vuelo ni el nodo vivos:
+# seguirían mandando órdenes al dron de la siguiente simulación.
+limpiar() {
+  docker exec $C pkill -9 -f "python3 -u vuelo_(barrido|caras).py" >/dev/null 2>&1 || true
+  docker exec $C pkill -f "rescue_drone/segmentacion_node" >/dev/null 2>&1 || true
 }
 
 recoger() {
@@ -43,6 +52,10 @@ arrancar_nodo() {
 }
 
 case "${1:-}" in
+  barrido|caras) trap limpiar EXIT INT TERM ;;
+esac
+
+case "${1:-}" in
   barrido)
     shift
     comprobar_sim
@@ -50,6 +63,20 @@ case "${1:-}" in
     docker exec $C mkdir -p $R/sondas && docker cp tools/sondas/. $C:$R/sondas/ >/dev/null
     arrancar_nodo
     docker exec -w $R/sondas $C bash -c "source /.env; python3 -u vuelo_barrido.py --salida $R/logs/vuelo_barrido $* 2>&1" \
+      | grep -vE "RTPS|\[INFO\]"
+    recoger
+    ;;
+  caras)
+    shift
+    J="${1:-}"
+    if [[ -z "$J" || "$J" == --* ]]; then J=$(ls -t logs/*_civiles_estimados.json | head -1); else shift; fi
+    echo "Civiles estimados: $J"
+    comprobar_sim
+    tools/compilar.sh >/dev/null
+    docker exec $C mkdir -p $R/sondas && docker cp tools/sondas/. $C:$R/sondas/ >/dev/null
+    docker cp "$J" $C:$R/sondas/civiles.json >/dev/null
+    arrancar_nodo
+    docker exec -w $R/sondas $C bash -c "source /.env; python3 -u vuelo_caras.py civiles.json --salida $R/logs/vuelo_caras $* 2>&1" \
       | grep -vE "RTPS|\[INFO\]"
     recoger
     ;;

@@ -62,7 +62,7 @@ Modelo `quadrotor.urdf.xacro`, *namespace* **`drone`** ✔.
 - **El centro de la imagen es la vertical del dron.** Con el dron encima de la plataforma, su centroide cae en (159.8, 120.3) a 3.65 m, en (159.2, 120.7) a 8.75 m y en (160.5, 119.0) a 1.54 m.
 - **Focal:** 283–285 px medida con el área de la plataforma, frente a 282.8 px calculados.
 - **Orientación con yaw = 0:** **arriba en la imagen = delante del dron (+x)** e **izquierda = +y**. Al mover el dron +2 m en x, la plataforma baja 116 px; al moverlo +2 m en y, se va a la derecha. Por eso $x_{cuerpo} = -(v - c_y)\,h/f$ y $y_{cuerpo} = -(u - c_x)\,h/f$.
-- **Inclinación:** en crucero (≤ 1.3 m/s) la media es 1.3° y el máximo 6.5° en los arranques. A 10 m, 1.3° desplaza la vertical 0.23 m: **conviene medir parado o corregir con roll y pitch**.
+- **Inclinación:** en crucero (≤ 1.3 m/s) la media es 1.3° y el máximo 6.5° en los arranques. A 10 m, 1.3° desplaza la vertical 0.23 m. **Medido en la Fase 2:** el error de suponer el dron nivelado es 1.06·h·tan(pitch) (correlación 0.99); con morro abajo, la cámara mira hacia atrás. `proyeccion.hpp` usa la actitud completa, con 0.04 m de error medio.
 
 | Altura | Huella | cm/px | Cuerpo (px) | Cara (px) | Plataforma (px) |
 |---|---|---|---|---|---|

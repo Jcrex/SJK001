@@ -183,7 +183,7 @@ Lo que no depende de ROS va en una biblioteca aparte, para **probarlo sin simula
 |---|---|---|
 | **0. Reconocimiento** ✔ *(2026-11-29)* | `tools/sim_local.sh` (mundo y dron sin la web), sonda de topics y vuelo de reconocimiento (`tools/sondas/`): ejes, centro y focal de la cámara, colores, velocidades, despegue y aterrizaje. Prueba rápida de Haar. | ENTORNO.md comprobado; 13 capturas a 3–20 m en `datos/capturas/`; `logs/fase0_vuelo_telemetria.csv`. |
 | **1. Segmentación** ✔ *(2026-11-29)* | Calibrar la máscara de agua con capturas reales. Componentes conexas, filtro por área según la altura y clasificación (civil, plataforma, otro). | Capturas: 11/11 civiles enteros, 0 falsos positivos. **En vivo (barrido a 12 m, 10 497 fotogramas):** 6/6 civiles vistos, 0 detecciones falsas, error de posición de 0.11–0.22 m (por un desfase de 170 ms entre la pose y la imagen, ya corregido), 1.1 ms por fotograma (§9). |
-| **2. Caras** | Enderezado, corrección ×0.71 y Haar en la ROI. Comparar con la imagen entera y con los planes B (LBP, DNN). Altura máxima a la que se confirma la cara. | Tabla de aciertos según la altura y el giro (sintética y real). ms por etapa. Elegir `h_conf`. |
+| **2. Caras** ✔ *(2026-11-29)* | Enderezado, corrección ×0.71 y Haar en la ROI. Comparar con la imagen entera y con los planes B (LBP, DNN). Altura máxima a la que se confirma la cara. | En vivo (20 130 pruebas): Haar `default` 100 % a 3–8 m y 94 % a 10 m; `alt2` ≥ 99 % de 3 a 12 m. 0 falsos en las ROIs negativas. Proyección con actitud: 0.04 m. Registro: 6/6 confirmados sin duplicados (§12). |
 | **3. Geometría y registro** | Píxel → ENU → GPS con la corrección de inclinación. Registro sin repetir. Validar sobre la plataforma y sobre los civiles. | Error de posición < 0.5 m. Cero duplicados al pasar dos veces. |
 | **4. Misión completa** | Máquina de estados, patrón de búsqueda, servo visual, regreso y aterrizaje en la plataforma verde. | 6 de 6 civiles, error medio, tiempo de misión, aterrizaje a < 0.3 m del centro. |
 | **5. Robustez** | Mover los civiles (copia del `.world` con posiciones aleatorias) y cambiar la pista GPS y la altura. Repetir *N* misiones. | Fiabilidad sobre *N* misiones (como las tandas del proyecto 1). |
@@ -245,6 +245,122 @@ Lo que no depende de ROS va en una biblioteca aparte, para **probarlo sin simula
 | Evaluación de los 173 fotogramas guardados | 22/22 civiles enteros, 0 falsos positivos, 30/30 plataforma, cabeza ≤ 6° |
 | Manchas «otro» lejos del barco | 469. Todas tocan el borde y son casi solo piel: cabezas cortadas, bien descartadas. |
 
-**Hallazgo: desfase pose–imagen de ~170 ms.** El error no era aleatorio: iba **solo en la dirección de vuelo**, con +0.2 m en la calle hacia el Este y −0.15 m en la calle hacia el Oeste. El ajuste ΔE = 0.02 + 0.17–0.19·v_E dice que la última pose recibida va unos 5 fotogramas por delante de la imagen. Descontado eso, el sesgo es de **0.02 m**. **Corregido:** el nodo guarda un historial de poses (`HistorialPoses`) y usa la pose interpolada en el sello de la imagen. También registra el desfase medido (`desfase_pose_ms`). Queda por comprobarlo en el próximo vuelo.
+> **Corrección (Fase 2):** el diagnóstico de abajo era **equivocado**. Los sellos de pose e imagen coinciden (desfase 0 ms). El error proporcional a la velocidad lo causaba **la inclinación del dron**: para avanzar se inclina, y la proyección lo suponía nivelado. Ver §12.
+
+**~~Hallazgo: desfase pose–imagen de ~170 ms.~~** El error no era aleatorio: iba **solo en la dirección de vuelo**, con +0.2 m en la calle hacia el Este y −0.15 m en la calle hacia el Oeste. El ajuste ΔE = 0.02 + 0.17–0.19·v_E dice que la última pose recibida va unos 5 fotogramas por delante de la imagen. Descontado eso, el sesgo es de **0.02 m**. **Corregido:** el nodo guarda un historial de poses (`HistorialPoses`) y usa la pose interpolada en el sello de la imagen. También registra el desfase medido (`desfase_pose_ms`). Queda por comprobarlo en el próximo vuelo.
 
 Los 17 fotogramas del barrido con civiles enteros están en `datos/capturas_barrido12/` y forman parte de las pruebas: 7 gtest pasan.
+
+---
+
+## 10. Estrategias de búsqueda (para comparar en la Fase 4)
+
+El zigzag de la Fase 1 es la referencia. Todas las estrategias generan los puntos de paso desde el mismo módulo (`patron.hpp`) y se comparan con las mismas métricas sobre *N* misiones:
+
+- tiempo hasta el primer civil y hasta el último;
+- distancia recorrida y cobertura;
+- fotogramas en los que se ve entero cada civil;
+- error de posición y civiles confirmados.
+
+| Estrategia | Idea | Qué espera ganar | Riesgo |
+|---|---|---|---|
+| **Zigzag** (*lawnmower*) ✔ | Calles paralelas a 12 m, separadas 0.8 × huella | Cobertura completa y predecible. Referencia. | Lenta si los civiles están juntos (338 s para 40 × 40 m) |
+| **Espiral de Arquímedes ascendente al primer contacto** *(propuesta del usuario)* | Se busca hasta el primer civil. Desde ese punto, el dron gira en una espiral r = a + bθ **mientras sube**, de modo que la huella crece con la altura (a 20 m caben 5 de los 6 civiles en una imagen). El paso *b* se adapta a la altura: b(h) = 0.8 · huella(h) / 2π. Con todos los objetos en pantalla se guardan sus **posiciones relativas**. Después se visitan en orden de vecino más cercano con mejora 2-opt, bajando a `h_conf` en cada uno para reconocer la cara. | Encontrar el grupo entero pronto, porque los civiles suelen estar juntos. Recorrido corto. | Que un civil quede fuera de la espiral. Error de posición mayor a más altura (inclinación y menos px/m). Se mide cuándo cortar la espiral: sin candidatos nuevos en una vuelta completa, o al llegar a la altura máxima. |
+| **Espiral cuadrada expansiva** (IAMSAR, *expanding square*) | Cuadrados crecientes centrados en la pista GPS, a altura fija | Es la estándar en búsqueda y rescate cuando la posición es aproximada | Más giros |
+| **Ascenso en la pista** (*zoom-out*) | Subir en vertical sobre la pista GPS hasta ver candidatos, o hasta 20–25 m | Lo más simple: un solo punto | Los civiles se ven pequeños y alguno puede quedar fuera |
+| **Sector** (IAMSAR, *sector search*) | Pasadas radiales en abanico desde la pista | Mucha densidad cerca de la pista | Poca cobertura en los bordes |
+
+Todas acaban igual: lista de candidatos → visita ordenada (vecino más cercano y 2-opt) → confirmación de la cara a `h_conf` → regreso y aterrizaje.
+
+---
+
+## 11. Métodos de reconocimiento (Fase 2 y siguientes)
+
+Inventario de lo que hay en el contenedor (OpenCV 4.5.4 de C++ con los módulos *contrib*):
+
+| Método | Para qué | Qué aporta | Cuándo probarlo |
+|---|---|---|---|
+| **Haar `frontalface_default`** en la ROI enderezada y corregida ×0.71 | Detectar la cara | Es el del ejercicio. Ya sabemos que detecta a 4–5 m | **Fase 2** (referencia) |
+| Haar `alt`, `alt2`, `alt_tree` · **LBP `frontalface_improved`** | Detectar la cara | Otras cascadas; LBP es 2–3 veces más rápida y a veces más robusta con poca resolución | Fase 2 (comparativa) |
+| **YuNet** (`cv::FaceDetectorYN`, DNN) | Detectar la cara | Más robusta al giro y a caras pequeñas; da 5 puntos de referencia (ojos, nariz, boca) para afinar el centro y el ángulo | Fase 2b. Hay que descargar el ONNX (~340 kB) |
+| **Forma de la silueta** (momentos de Hu, `matchShapes`, `shape`) | Saber si una mancha es una persona **sin ver la cara** | Invariante al giro y a la escala; funciona a 15–20 m, donde la cara mide < 10 px | Fase 2b, como confirmación previa a la bajada |
+| **Identidad**: SFace (`FaceRecognizerSF`), LBPH (`face`) u ORB/AKAZE | Saber **quién** es cada cara | Evita contar dos veces a alguien aunque la posición tenga error | Fase 3 (registro sin repetir) |
+| **Superresolución** (`dnn_superres`, ESPCN/FSRCNN ×2–×4) | Ampliar la ROI de la cara | Podría permitir confirmar a 7–8 m en vez de a 4–5 m | Fase 2b, si la altura de confirmación limita el tiempo |
+| **Seguimiento** (KCF/CSRT, `tracking`) y **votación en varios fotogramas** | Confirmar sin repetir Haar en cada fotograma | Robustez frente a fallos sueltos; menos cálculo | Fase 3–4 |
+| Plantillas de las 6 texturas | — | **No se usa**: sería hacer trampa, porque el algoritmo no debe saber de antemano qué caras hay. Solo sirve para evaluar | — |
+
+La Fase 2 mide la **curva de acierto según la altura** para cada detector, sobre las mismas ROIs. De ahí sale `h_conf`, y con ella el tiempo de la misión.
+
+---
+
+## 12. Resultados · Fase 2 (caras)
+
+**Código nuevo:**
+
+| Fichero | Qué hace |
+|---|---|
+| `caras.{hpp,cpp}` | Para cada civil: ROI alrededor de la cabeza. **Un solo `warpAffine`** la gira con la cabeza arriba (ángulo de la Fase 1), la encoge ×0.71 en vertical y la amplía hasta que la cara mide 48 px. Después, la cascada con el tamaño acotado (`detectMultiScale` con `minSize` y `maxSize`, y `levelWeights` como puntuación). |
+| `registro.{hpp,cpp}` | Civiles **sin repetir**. Cada observación se asocia al civil más cercano a < 1.5 m y se confirma con **3 caras de las últimas 5**. Guarda la media de E y N, el **GPS** (GeographicLib, origen en el barco, en grados y en DMS) y **el píxel y la altura de la confirmación**. |
+| `proyeccion.hpp` | **Rayo con la actitud completa** (Rz·Ry·Rx) cortado con el agua, en lugar de suponer el dron nivelado. |
+| `evaluar_caras.cpp` | Compara cascadas sobre capturas con verdad, con **controles negativos**: la misma ROI en las piernas y en el agua. |
+| `tools/analizar_caras.py`, `tools/sondas/vuelo_caras.py` | Análisis por altura y giro, y vuelo que baja sobre cada civil **estimado por la percepción** (no por el `.world`). |
+
+**1. Sin simulador** (`tools/compilar.sh caras`, 35 civiles):
+
+- La cascada sobre la **imagen entera no encuentra ninguna cara** a ninguna altura, y la del ejercicio da **40 falsos positivos** sobre el agua.
+- **En la ROI enderezada:** `alt2` acierta 22/22 a 12 m; `default` acierta el 100 % hasta 10 m. LBP y `alt_tree` no sirven (0–18 %).
+- **Controles negativos:** **0 disparos** en 77 ROIs de piernas y agua.
+
+**2. En vivo** (vuelo de 635 s sobre los 6 civiles estimados en el barrido; alturas de 12 a 3 m; giros de 90°, 180° y 270° a 6 m; 7 750 fotogramas con civiles, 20 130 pruebas):
+
+![Acierto según la altura](img/fase2_caras_altura.png)
+
+| Altura | `default` (ejercicio), quieto | `alt2`, quieto | `default`, 3 de 5 |
+|---|---|---|---|
+| 3–8 m | 100 % | 100 % | 100 % |
+| 10 m | 94 % | 100 % | 98.7 % |
+| 11 m | 83 % | 99 % | 91 % |
+| 12 m | 71 % (63 % en movimiento) | **99 %** (98 % en movimiento) | 80 % |
+
+- **Giro:** con la proyección corregida, el acierto es del 100 % en los cuatro giros. Los fallos que aparecían en mitad del giro eran caras bien detectadas pero mal situadas por la inclinación.
+- **Coste:** 3.8 ms por ROI con `default` y 4.3 ms con `alt2`. Por eso el nodo busca caras uno de cada 2 fotogramas.
+
+**3. Hallazgo: la inclinación, no un desfase de tiempo.** Ajustando el error de posición frente a la velocidad y la inclinación a la vez, **ΔE = 1.06·h·tan(pitch)** (correlación 0.99), y la velocidad se queda en 0.01. Con morro abajo, la cámara ventral mira hacia atrás. Con el rayo girado por roll, pitch y yaw:
+
+| Vuelo | Nivelado: medio / p95 / máx | Con actitud: medio / p95 / máx |
+|---|---|---|
+| Barrido (Fase 1) | 0.17 / 0.24 / 0.29 m | **0.04 / 0.08 / 0.09 m** |
+| Caras (Fase 2) | 0.13 / 0.54 / **1.82** m | **0.04 / 0.07 / 0.13 m** |
+
+Con la proyección corregida, **ninguna de las 18 949 caras detectadas cae a más de 0.5 m de una cabeza real**.
+
+**4. El parpadeo que se veía en la web** tenía dos causas:
+
+- **De visualización:** la cara solo se busca uno de cada 2 fotogramas, así que el círculo aparecía en la mitad de las imágenes.
+- **Fallos sueltos:** sobre todo con `default` a 10–12 m.
+
+**Solución:** el registro confirma con 3 de 5, y el nodo dibuja **siempre** los civiles confirmados (círculo verde fijo con su número).
+
+**5. Registro, reproducido sobre el vuelo grabado:** 6 pistas, **6/6 confirmados sin duplicados**, a 0.07–0.22 m de la cabeza real, casi todos **a 12 m, al llegar**.
+
+**6. Comprobación en vivo: barrido a 12 m con el registro** (2026-11-29, la cascada del ejercicio vota en el registro):
+
+| Civil confirmado | Civil real | Error | Confirmado (desde el despegue) | Píxel de confirmación | GPS |
+|---|---|---|---|---|---|
+| #1 | 3 | 0.23 m | 73 s | (81, 43) | 40°16'46.91" N 3°49'02.17" W |
+| #2 | 2 | 0.17 m | 84 s | (68, 41) | 40°16'46.93" N 3°49'01.74" W |
+| #3 | 4 | 0.17 m | 143 s | (175, 216) | 40°16'47.13" N 3°49'01.80" W |
+| #4 | 6 | 0.12 m | 147 s | (117, 175) | 40°16'47.21" N 3°49'01.90" W |
+| #5 | 1 | 0.09 m | 149 s | (224, 179) | 40°16'47.06" N 3°49'01.98" W |
+| #6 | 5 | 0.09 m | 160 s | (210, 227) | 40°16'47.08" N 3°49'02.48" W |
+
+- **6/6 confirmados, sin duplicados y sin bajar de 12 m.** El último llega a los 160 s del despegue; el barrido completo dura 338 s.
+- El civil #4 solo dio cara en 20 de 128 intentos (16 %), pero la votación de 3 de 5 lo confirmó igualmente.
+- **La corrección de la inclinación funciona en vivo:** el error que dependía de la velocidad baja de 0.18·v a 0.016·v. 0 detecciones de civil a más de 2 m de uno real (de 1565). Segmentación: 1.06 ms de media.
+
+![Barrido con el registro](img/fase2_barrido_registro.png)
+
+**Conclusión para la misión:** no hace falta bajar a 4–5 m como suponía el plan.
+
+- Con la cascada del ejercicio (`default`), **`h_conf` = 8–10 m**.
+- Con `alt2`, la cara se confirma **desde la altura de barrido (12 m)**, y el reconocimiento se puede hacer durante la búsqueda. `APROXIMACION` solo haría falta para los civiles que no se hayan confirmado.
