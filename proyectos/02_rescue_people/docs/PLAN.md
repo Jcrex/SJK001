@@ -184,8 +184,8 @@ Lo que no depende de ROS va en una biblioteca aparte, para **probarlo sin simula
 | **0. Reconocimiento** ✔ *(2026-11-29)* | `tools/sim_local.sh` (mundo y dron sin la web), sonda de topics y vuelo de reconocimiento (`tools/sondas/`): ejes, centro y focal de la cámara, colores, velocidades, despegue y aterrizaje. Prueba rápida de Haar. | ENTORNO.md comprobado; 13 capturas a 3–20 m en `datos/capturas/`; `logs/fase0_vuelo_telemetria.csv`. |
 | **1. Segmentación** ✔ *(2026-11-29)* | Calibrar la máscara de agua con capturas reales. Componentes conexas, filtro por área según la altura y clasificación (civil, plataforma, otro). | Capturas: 11/11 civiles enteros, 0 falsos positivos. **En vivo (barrido a 12 m, 10 497 fotogramas):** 6/6 civiles vistos, 0 detecciones falsas, error de posición de 0.11–0.22 m (por un desfase de 170 ms entre la pose y la imagen, ya corregido), 1.1 ms por fotograma (§9). |
 | **2. Caras** ✔ *(2026-11-29)* | Enderezado, corrección ×0.71 y Haar en la ROI. Comparar con la imagen entera y con los planes B (LBP, DNN). Altura máxima a la que se confirma la cara. | En vivo (20 130 pruebas): Haar `default` 100 % a 3–8 m y 94 % a 10 m; `alt2` ≥ 99 % de 3 a 12 m. 0 falsos en las ROIs negativas. Proyección con actitud: 0.04 m. Registro: 6/6 confirmados sin duplicados (§12). |
-| **3. Geometría y registro** | Píxel → ENU → GPS con la corrección de inclinación. Registro sin repetir. Validar sobre la plataforma y sobre los civiles. | Error de posición < 0.5 m. Cero duplicados al pasar dos veces. |
-| **4. Misión completa** | Máquina de estados, patrón de búsqueda, servo visual, regreso y aterrizaje en la plataforma verde. | 6 de 6 civiles, error medio, tiempo de misión, aterrizaje a < 0.3 m del centro. |
+| **3. Geometría y registro** ✔ *(con la Fase 2)* | Píxel → ENU → GPS con la corrección de inclinación. Registro sin repetir. Validar sobre la plataforma y sobre los civiles. | Error de posición < 0.5 m. Cero duplicados al pasar dos veces. |
+| **4. Misión completa** ✔ *(2026-11-29, zigzag)* | Máquina de estados, patrón de búsqueda, servo visual, regreso y aterrizaje en la plataforma verde. | 6 de 6 civiles, error medio, tiempo de misión, aterrizaje a < 0.3 m del centro. |
 | **5. Robustez** | Mover los civiles (copia del `.world` con posiciones aleatorias) y cambiar la pista GPS y la altura. Repetir *N* misiones. | Fiabilidad sobre *N* misiones (como las tandas del proyecto 1). |
 | **6. Cierre** | Ajuste de parámetros con barridos, documentación y vídeo. Versión en un solo fichero para la web si la entrega lo pide. | README con resultados, ESTUDIO con figuras. |
 
@@ -364,3 +364,52 @@ Con la proyección corregida, **ninguna de las 18 949 caras detectadas cae a má
 
 - Con la cascada del ejercicio (`default`), **`h_conf` = 8–10 m**.
 - Con `alt2`, la cara se confirma **desde la altura de barrido (12 m)**, y el reconocimiento se puede hacer durante la búsqueda. `APROXIMACION` solo haría falta para los civiles que no se hayan confirmado.
+
+---
+
+## 13. Resultados · Fases 3 y 4 (misión completa en C++)
+
+La **Fase 3** (geometría y registro) quedó cubierta con la Fase 2:
+
+- proyección con la actitud completa (0.04 m);
+- registro con votación y sin duplicados en dos pasadas;
+- GPS validado con la pista del enunciado.
+
+Lo único que no se ha hecho es la identidad por descriptores (§11), porque con la posición basta: no ha habido ningún duplicado.
+
+**Código de la Fase 4:**
+
+| Fichero | Qué hace |
+|---|---|
+| `patron.hpp` | Zigzag y orden por vecino más cercano. La espiral de Arquímedes y las demás estrategias de §10 irán aquí. |
+| `percepcion.{hpp,cpp}` | Un fotograma completo: segmentación, caras, registro y **la plataforma verde en (E, N)** sobre el plano de la cubierta (z = 1.35 m). |
+| `mision.{hpp,cpp}` | Máquina de estados sin ROS: `ESPERA → DESPEGUE → TRANSITO → BUSQUEDA → APROXIMACION` (solo a las pistas vistas sin confirmar) `→ REGRESO → APROX_BARCO` (centrar sobre el verde visto) `→ ATERRIZAJE → FIN`. Sin recarga. |
+| `mision_node.cpp` | `as2::Node` en `/drone`: `PositionMotion` **con límite de velocidad por eje**, `SpeedMotion` para aterrizar, y los servicios de armado, *offboard* y eventos de la plataforma en cola. Percepción en un grupo de *callbacks* aparte (`MultiThreadedExecutor`). Tiempo de simulación. Escribe el informe y termina solo. |
+| `test/test_mision.cpp` | La misión completa en un simulador cinemático: 6/6, aproximación a un civil que solo enseña la cara bajando y aterrizaje a < 0.2 m de un verde desplazado de la casa. |
+| `tools/vuelo.sh mision`, `tools/analizar_mision.py` | Lanzar la misión con parámetros y comparar misiones: tiempos, velocidad, inclinación, desvío de la calle, civiles y aterrizaje. |
+
+**Velocidad.** El límite de 1.3 m/s venía del HAL de Python: `set_cmd_pos` manda cada referencia con un límite fijo de 1.0 m/s por eje. El controlador de Gazebo del dron admite **5 m/s** con **1 m/s²** de aceleración (`MulticopterVelocityControl`). Pasos del barrido de velocidades, en vivo, cada misión despegando y aterrizando en el verde:
+
+1. A 4–5 m/s el dron **se pasaba de las esquinas** (para frenar desde 5 m/s necesita v²/2a ≈ 12.5 m). Al entrar en la primera calle se desviaba hasta **3.1 m**, y a 5 m/s el civil 3 quedó siempre cortado por el borde: 5/6.
+2. Subir el límite del eje transversal (`v_corr_min`) **no cambió nada**: no era el límite, era la inercia.
+3. **Solución: un perfil de frenado** v ≤ √(2·a·d) + 0.3 con a = 0.8 m/s² (`a_frenado`). El desvío vuelve a ser ≤ 0.73 m a cualquier velocidad.
+
+| Misión | 2.5 m/s | 4 m/s | 5 m/s | 4 m/s + frenado | **5 m/s + frenado** |
+|---|---|---|---|---|---|
+| Duración (despegue → posado) | 169 s | 137 s | 111 s | 139 s | **120 s** |
+| Búsqueda | 94 s | 70 s | 63 s | 73 s | 69 s |
+| Velocidad media buscando | 2.1 m/s | 2.9 m/s | 3.4 m/s | 2.7 m/s | 2.8 m/s |
+| Inclinación media / máxima | 3.0° / 9.4° | 5.0° / 9.5° | 6.0° / 9.6° | 4.5° / 9.1° | 4.9° / 8.6° |
+| Desvío de la calle (p95 / máx) | 0.66 / 0.82 m | 1.63 / 1.73 m | 2.70 / 3.14 m | 0.67 / 0.73 m | **0.67 / 0.71 m** |
+| Civiles confirmados | 6 (1 aproximación) | 6 (1 aproximación) | **5** | 6 (1 aproximación) | **6, todos al pasar** |
+| Último confirmado | 135 s | 106 s | — | 109 s | **55 s** |
+| Error medio / máximo | 0.15 / 0.23 m | 0.14 / 0.23 m | 0.13 / 0.17 m | 0.15 / 0.23 m | 0.15 / 0.23 m |
+| Aterrizaje (distancia al centro del verde) | 0.01 m | 0.01 m | 0.01 m | 0.01 m | **0.00 m** |
+
+(El barrido de referencia con el HAL de Python a 1.3 m/s tardaba 338 s solo en la búsqueda.)
+
+**Valores por defecto:** `v_busqueda = v_transito = 5 m/s` con `a_frenado = 0.8`.
+
+- La velocidad media buscando se queda en ~2.8 m/s, porque cada calle de 40 m empieza y acaba frenando. Para ganar más hacen falta menos esquinas (calles más largas o espirales, §10), no más velocidad.
+- Las aproximaciones que aparecen a 2.5–4 m/s se deben a la cascada del ejercicio a 12 m (63–71 % por fotograma en movimiento). Con `alt2` (98–99 %), o con un registro más tolerante, la confirmación al pasar sería casi segura.
+- Cada configuración se ha probado **una vez**. Antes de fijar nada definitivo conviene repetir *N* misiones por configuración (Fase 5, como las tandas del proyecto 1).

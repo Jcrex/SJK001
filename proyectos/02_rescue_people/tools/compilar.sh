@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 C=robotics
 R=/tmp/rescue
-ENV='source /opt/ros/humble/setup.bash'
+ENV='source /.env'   # ROS 2 + Aerostack2 (drones_ws) + CustomRobots; RMW por defecto
 
 docker exec $C bash -c "mkdir -p $R && rm -rf $R/ros2_ws/src $R/datos"
 docker exec $C mkdir -p $R/ros2_ws
@@ -23,7 +23,7 @@ docker exec -w $R/ros2_ws $C bash -c "$ENV; colcon build --event-handlers consol
 
 case "${1:-}" in
   test)
-    docker exec -w $R/ros2_ws $C bash -c "$ENV; ./build/rescue_drone/test_segmentacion 2>&1" \
+    docker exec -w $R/ros2_ws $C bash -c "$ENV; ./build/rescue_drone/test_segmentacion 2>&1; ./build/rescue_drone/test_mision 2>&1" \
       | grep -E '^\[ *(OK|FAILED|PASSED|==========) *\]|Failure|Expected|Which is|giro|h=' | head -60
     docker exec $C bash -c "rm -rf $R/eval && mkdir -p $R/eval"
     docker exec $C $R/ros2_ws/build/rescue_drone/evaluar_segmentacion $R/datos/capturas $R/eval || true

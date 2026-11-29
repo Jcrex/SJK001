@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <iomanip>
 #include <sstream>
 
 namespace rescue
@@ -91,7 +92,7 @@ std::string RegistroCiviles::gps_dms(double lat, double lon)
 std::string RegistroCiviles::informe_csv() const
 {
   std::ostringstream s;
-  s.precision(8);
+  s << std::fixed << std::setprecision(7);  // lat/lon con 7 decimales (~1 cm); t en tiempo de simulación
   s << "id,e,n,lat,lon,gps,t_confirmacion,u_confirmacion,v_confirmacion,altura_confirmacion,observaciones,caras\n";
   for (int id = 1; id <= n_confirmados_; ++id) {
     for (const auto & c : civiles_) {

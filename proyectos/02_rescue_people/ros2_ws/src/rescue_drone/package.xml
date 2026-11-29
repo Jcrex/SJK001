@@ -15,6 +15,10 @@
   <depend>cv_bridge</depend>
   <depend>libopencv-dev</depend>
   <depend>geographiclib</depend>
+  <depend>std_srvs</depend>
+  <depend>as2_core</depend>
+  <depend>as2_msgs</depend>
+  <depend>as2_motion_reference_handlers</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
 

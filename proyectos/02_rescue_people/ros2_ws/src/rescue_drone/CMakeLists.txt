@@ -13,6 +13,10 @@ find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(cv_bridge REQUIRED)
+find_package(std_srvs REQUIRED)
+find_package(as2_core REQUIRED)
+find_package(as2_msgs REQUIRED)
+find_package(as2_motion_reference_handlers REQUIRED)
 # OpenCV de C++ del contenedor: 4.5.4 (el clasificador Haar es el mismo fichero que en 4.5.5).
 find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs objdetect)
 
@@ -21,6 +25,8 @@ add_library(rescue_vision
   src/segmentacion.cpp
   src/caras.cpp
   src/registro.cpp
+  src/percepcion.cpp
+  src/mision.cpp
   src/evaluacion.cpp)
 target_include_directories(rescue_vision PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -39,7 +45,12 @@ add_executable(segmentacion_node src/segmentacion_node.cpp)
 target_link_libraries(segmentacion_node rescue_vision)
 ament_target_dependencies(segmentacion_node rclcpp sensor_msgs geometry_msgs cv_bridge)
 
-install(TARGETS rescue_vision evaluar_segmentacion evaluar_caras segmentacion_node
+add_executable(mision_node src/mision_node.cpp)
+target_link_libraries(mision_node rescue_vision)
+ament_target_dependencies(mision_node rclcpp sensor_msgs geometry_msgs cv_bridge std_srvs as2_core as2_msgs
+  as2_motion_reference_handlers)
+
+install(TARGETS rescue_vision evaluar_segmentacion evaluar_caras segmentacion_node mision_node
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION lib/${PROJECT_NAME})
@@ -53,6 +64,8 @@ if(BUILD_TESTING)
   ament_add_gtest(test_segmentacion test/test_segmentacion.cpp)
   target_link_libraries(test_segmentacion rescue_vision)
   target_compile_definitions(test_segmentacion PRIVATE RESCUE_DATOS="${RESCUE_DATOS}")
+  ament_add_gtest(test_mision test/test_mision.cpp)
+  target_link_libraries(test_mision rescue_vision)
 endif()
 
 ament_package()

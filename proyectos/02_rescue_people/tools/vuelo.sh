@@ -5,6 +5,8 @@
 #   tools/vuelo.sh barrido [args de vuelo_barrido.py]   nodo + vuelo en zigzag; al acabar recoge los logs
 #   tools/vuelo.sh caras [civiles.json] [args]          nodo + bajada sobre cada civil estimado (Fase 2);
 #                                                       por defecto, los estimados del último barrido
+#   tools/vuelo.sh mision [etiqueta] [-p param:=valor ...]  misión completa en C++ (Fase 4): despegue, búsqueda,
+#                                                       confirmación, regreso y aterrizaje en el verde
 #   tools/vuelo.sh nodo                                 solo el nodo (en segundo plano); el dron lo mueves tú
 #   tools/vuelo.sh parar                                para el nodo y recoge los logs en logs/
 #
@@ -27,7 +29,7 @@ comprobar_sim() {
 # seguirían mandando órdenes al dron de la siguiente simulación.
 limpiar() {
   docker exec $C pkill -9 -f "python3 -u vuelo_(barrido|caras).py" >/dev/null 2>&1 || true
-  docker exec $C pkill -f "rescue_drone/segmentacion_node" >/dev/null 2>&1 || true
+  docker exec $C pkill -f "rescue_drone/(segmentacion|mision)_node" >/dev/null 2>&1 || true
 }
 
 recoger() {
@@ -52,7 +54,7 @@ arrancar_nodo() {
 }
 
 case "${1:-}" in
-  barrido|caras) trap limpiar EXIT INT TERM ;;
+  barrido|caras|mision) trap limpiar EXIT INT TERM ;;
 esac
 
 case "${1:-}" in
@@ -78,6 +80,16 @@ case "${1:-}" in
     arrancar_nodo
     docker exec -w $R/sondas $C bash -c "source /.env; python3 -u vuelo_caras.py civiles.json --salida $R/logs/vuelo_caras $* 2>&1" \
       | grep -vE "RTPS|\[INFO\]"
+    recoger
+    ;;
+  mision)
+    shift
+    ET="${1:-mision}"; [[ "$ET" == -* ]] && ET=mision || shift
+    comprobar_sim
+    tools/compilar.sh >/dev/null
+    docker exec $C mkdir -p $R/logs
+    docker exec $C bash -c "$ENV; timeout 1500 ros2 run rescue_drone mision_node --ros-args -r __ns:=/drone \
+      -p log_dir:=$R/logs -p etiqueta:=$ET $* 2>&1" | grep -vE "RTPS|Construct with name"
     recoger
     ;;
   nodo)
