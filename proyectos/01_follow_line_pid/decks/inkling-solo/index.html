@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="es" data-style="suizo" data-reveal="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PID que mira al horizonte</title>
+<meta name="color-scheme" content="light dark">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300..800&family=JetBrains+Mono:wght@400..700&family=Chakra+Petch:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400..700&family=Instrument+Serif:ital@0;1&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=DM+Mono:wght@400;500&family=Unbounded:wght@400..800&family=Manrope:wght@400..700&family=Martian+Mono:wght@400..600&family=Fraunces:opsz,wght,SOFT@9..144,400..700,0..100&family=Albert+Sans:wght@400..700&family=Red+Hat+Mono:wght@400..600&family=Geist:wght@400..700&family=Geist+Mono:wght@400..600&family=Schibsted+Grotesk:wght@400..900&family=Spline+Sans+Mono:wght@400..600&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400..700&family=Public+Sans:wght@400..700&family=Sometype+Mono:wght@400..600&family=Doto:wght,ROND@400..900,0..100&family=Host+Grotesk:wght@400..700&family=Fragment+Mono&display=swap">
+<link rel="stylesheet" href="../../../../Proyectos/modelo-llm-optimizado/trabajo/motopress-qwen/themes/tokens.css">
+<link rel="stylesheet" href="../../../../Proyectos/modelo-llm-optimizado/trabajo/motopress-qwen/engine/engine.css">
+<link rel="stylesheet" href="../../../../Proyectos/modelo-llm-optimizado/trabajo/motopress-qwen/themes/styles.css">
+<link rel="stylesheet" href="deck.css">
+</head>
+<body>
+<main class="viewport">
+<div class="stage">
+
+<section class="slide is-plain cover" data-fx="backdrop" data-painter="topo" data-seed="3" data-title-fx="auto" id="portada" data-section="Inicio" data-title="PID que mira al horizonte">
+<div class="fx-bg"></div>
+<div class="cover-body">
+  <p class="kicker">SJK001 · Máster Universitario en Sistemas Inteligentes · UJI</p>
+  <h1 class="s-title xl">PID que mira al horizonte</h1>
+  <p class="lead">Control con anticipación para un monoplaza seguidor de línea: diseño, optimización bayesiana y macroanálisis de 5531 ensayos.</p>
+  <p class="muted cover-foot">Juan Carlos Rivas Pérez · noviembre 2026</p>
+</div>
+<aside class="notes">Voy a presentar cómo pasé un seguidor de línea de 43,4 s por vuelta a 5,29 s, y sobre todo qué aprendí al analizar todos los ensayos del optimizador: qué parámetro decide qué y por qué.<br><br>Fuente: <code>main.pdf</code> (§1–§8), Fig. 2b, Tablas I–IX.</aside>
+</section>
+
+<section class="slide is-plain" id="resultado" data-section="Inicio" data-title="43,4 s → 5,29 s">
+<header class="s-head"><p class="kicker">resultado · circuito simple · Gazebo + ROS 2</p><h2 class="s-title">43,4 s → 5,29 s</h2></header>
+<div class="s-body cols">
+  <div class="stack">
+    <div class="cifra-rejilla">
+      <div class="cifra-top">
+        <span class="cifra final" data-value="5,29" data-suf=" s"></span>
+        <span class="cifra-delta baja"><b>▼ baja</b> −88 %</span>
+        <p class="note">final, mediana · w14_v93_v6 · control P a 10 m/s: 43,4 s</p>
+      </div>
+      <div><span class="cifra" data-value="97" data-suf=" %"></span><p class="note">vueltas completas (63/65) · cota Wilson 89 %</p></div>
+      <div><span class="cifra" data-value="93" data-suf=" m/s"></span><p class="note">velocidad máxima elegida (v_max)</p></div>
+    </div>
+    <div class="chip-fila" data-step>
+      <span class="chip">5531 ensayos</span>
+      <span class="chip">15 barridos (1346 vueltas)</span>
+      <span class="chip">7872 vueltas con telemetría</span>
+      <span class="chip">4599 combinaciones exactas</span>
+      <span class="chip">13 parámetros</span>
+    </div>
+  </div>
+  <aside class="stack">
+    <div class="panel chispa"><p class="lead">El tiempo baja en escalones y cada escalón coincide con un cambio de estructura: la banda del horizonte, liberar el giro máximo y subir v_max.</p></div>
+  </aside>
+</div>
+<aside class="notes">Este es el resultado: casi ocho veces más rápido y fiable, 63 de 65 vueltas. Detrás hay más de cinco mil ensayos y la telemetría de casi ocho mil vueltas, que es lo que permite explicar el resultado y no solo enseñarlo.<br><br>Fuente: <code>main.pdf</code>, Tablas IV–VIII.</aside>
+</section>
+
+<section class="slide" id="problema" data-section="Problema" data-title="Por qué falla el PID clásico">
+  <header class="s-head">
+    <p class="kicker">planteamiento · la planta y el error</p>
+    <h2 class="s-title">Por qué falla el PID clásico</h2>
+  </header>
+  <div class="s-body stack">
+    <div class="tp-problema">
+      <article class="panel">
+        <p class="label">problema</p>
+        <h3>Doble integrador + fotograma de retraso</h3>
+        <p>El coche es cinemático: ψ̇ = w y ẏ ≈ v·ψ, Y(s)/W(s) = v/s². El error se mide cerca del morro (fila ~470, Z ≈ 0,14–0,2 m) y el giro llega con 1 fotograma de retraso: la ganancia del lazo crece con v y el margen de fase es negativo.</p>
+      </article>
+      <span class="flecha" aria-hidden="true">→</span>
+      <article class="panel sol">
+        <p class="label">solución</p>
+        <h3>Medir más lejos y anticipar</h3>
+        <p>Proyectar la línea al suelo (Z = F·H/(y − c_y)) y mirar la banda de filas cercanas al horizonte, que ve la curva 2,7 fotogramas antes que las filas de abajo.</p>
+      </article>
+    </div>
+    <div class="tp-claves"><span class="chip">P limpio hasta 10 m/s (43,5 s)</span><span class="chip">oscila desde 14 m/s (3,2–3,8 cambios de signo de w por segundo)</span><span class="chip">pierde la línea desde 20 m/s</span><span class="chip">línea base: PID manual 20,2 s a 22 m/s</span></div>
+  </div>
+  <aside class="notes"><p>Como la planta es un doble integrador y el error llega tarde, el PID clásico se queda sin margen al acelerar. La idea central es leer la línea más lejos: las filas altas de la imagen muestran la pista a 10–13 m, por delante del coche.<br><br>Fuente: <code>main.pdf</code> (§2, §3), Tabla IV.</p></aside>
+</section>
+
+<section class="slide" id="plataforma" data-section="Problema" data-title="Plataforma y geometría">
+  <header class="s-head">
+    <p class="kicker">plataforma · datos medidos en la fase 0</p>
+    <h2 class="s-title">Plataforma y geometría</h2>
+  </header>
+  <div class="s-body stack">
+    <table class="tp-tabla">
+      <thead><tr><th>Dato</th><th>Valor</th></tr></thead>
+      <tbody>
+        <tr><td>Imagen y frecuencia</td><td>640 × 480 BGR, 20 Hz</td></tr>
+        <tr><td>Periodo de muestreo</td><td>T = 50 ms</td></tr>
+        <tr><td>Campo de visión horizontal</td><td>90° (F = 320 px)</td></tr>
+        <tr><td>Fila del horizonte</td><td>≈ 237,5 (cabeceo 0°)</td></tr>
+        <tr><td>Alcance de la línea</td><td>Z máx ≈ 12,7 m (fila 240)</td></tr>
+        <tr><td>Coste de la percepción</td><td>≈ 1,2 ms por fotograma</td></tr>
+        <tr><td>Longitud de la vuelta</td><td>≈ 426 m</td></tr>
+        <tr><td>Límites HAL</td><td>ninguno en v ni en w</td></tr>
+      </tbody>
+    </table>
+    <p class="note">Geometría calibrada: cabeceo nulo, altura efectiva H = 0,1015 m, punto principal (320, 237,45). El coche mide el giro real con el 98,6 % de seguidor al mandado y un fotograma de retraso, hasta unos 16,5 rad/s.</p>
+  </div>
+  <aside class="notes"><p>La cámara ve 12,7 m por delante de la línea roja. La captación cuesta 1,2 ms por fotograma, despreciable frente a los 50 ms entre fotogramas. No hay límites de velocidad ni de giro en el control de alto nivel: todo lo que vaya a hacer el coche, lo harán los términos del controlador.<br><br>Fuente: <code>main.pdf</code> (§2, Fig. 2b), Tablas I–II.</p></aside>
+</section>
+
+<section class="slide" id="idea" data-section="Problema" data-title="El horizonte ve la curva">
+<header class="s-head"><p class="kicker">hipótesis central · proyección píxel → suelo</p><h2 class="s-title">El horizonte ve la curva</h2></header>
+<div class="s-body cols">
+  <figure class="grafico" data-tipo="lineas" data-eje-x="velocidad v (m/s)" data-eje-y="fotogramas de anticipación" data-dec="1" data-resalta="fila 240 (Z = 12,7 m)">
+    <script type="application/json">{"etiquetas": ["20","30","40","50","60","70","80","93","100"], "series": [{"nombre": "fila 240 (Z = 12,7 m)", "valores": [12.7, 8.47, 6.35, 5.08, 4.23, 3.63, 3.18, 2.73, 2.54]}, {"nombre": "media de la banda (Z = 4,6 m)", "valores": [4.6, 3.07, 2.3, 1.84, 1.53, 1.31, 1.15, 0.99, 0.92]}, {"nombre": "filas cercanas (Z = 0,2 m)", "valores": [0.2, 0.13, 0.1, 0.08, 0.07, 0.06, 0.05, 0.04, 0.04]}]}</script>
+    <figcaption>Calculado con Z/(v·T) a partir de la geometría calibrada del paper (Fig. 2b).</figcaption>
+  </figure>
+  <aside class="stack">
+    <div class="panel"><p class="readout" style="font-size:1.4rem"><code>Z = F·H / (y − c_y)</code></p><p>Las 10 filas 240–249 cubren de 2,8 a 12,7 m; las 240 filas inferiores, menos de 1 m.</p></div>
+    <div class="panel chispa" data-step>
+      <p>Entrada de curva: error cercano <b>+8 px</b>, horizonte <b>−174 px</b>: la banda ya ve la curva.</p>
+      <p class="mono-eqn"><i>e</i><sub>hor</sub> ≈ −F ( <i>y</i>·⟨1/<i>Z</i>⟩ + <i>ψ</i> + κ·<i>Z̃</i>/2 )</p>
+      <p class="note" style="font-size:1rem">posición · rumbo · curva por venir</p>
+    </div>
+  </aside>
+</div>
+<aside class="notes">Con cabeceo nulo, la parte alta de la imagen ve 13 metros por delante. A 93 m/s eso son 2,7 fotogramas de aviso; las filas de abajo dan una vigésima. Ojo a la ecuación: el horizonte no solo ve la curva, también contiene rumbo y posición. Eso lo convierte en realimentación, y lo veremos en los resultados.<br><br>Nota: la figura es <b>calculada</b> con la fórmula Z/(v·T) a partir de la geometría del paper (Fig. 2b); todo lo demás es del paper.<br><br>Fuente: <code>main.pdf</code> (Fig. 2b, Apéndice).</aside>
+</section>
+
+<section class="slide" id="hipotesis" data-section="Problema" data-title="Cinco hipótesis falsables">
+  <header class="s-head">
+    <p class="kicker">método científico · cada hipótesis con su criterio de rechazo</p>
+    <h2 class="s-title">Cinco hipótesis falsables</h2>
+  </header>
+  <div class="s-body stack">
+      <ul class="checklist">
+        <li class="tp-pend">H1 Horizonte · un término sobre la banda permite ir más rápido. Se rechaza si k_hor &gt; 0 no mejora la tasa de vueltas completas.</li>
+        <li class="tp-pend">H2 Lectura por filas · leer de arriba abajo reduce la latencia. Se rechaza si el fotograma llega entero o el cálculo es despreciable.</li>
+        <li class="tp-pend">H3 Mirada adelantada · L = v·t_m hace el lazo invariante con v. Se rechaza si el optimizador necesita ganancia programada k_v &gt; 0.</li>
+        <li class="tp-pend">H4 Optimizador · el bayesiano mejora el ajuste manual y el macroanálisis revela el límite. Se rechaza si se estanca en 20,2 s.</li>
+        <li class="tp-pend">H5 Calidad del lazo · con giro de sobra, la fiabilidad pasa a depender de K_p y T_d. Se rechaza si su importancia sigue siendo nula con w_máx alto.</li>
+      </ul>
+  </div>
+  <aside class="notes"><p>Antes de tocar nada planteé cinco hipótesis con su forma de rechazarlas. Al final volveré a ellas con el veredicto.<br><br>Fuente: <code>main.pdf</code> (§3, §6).</p></aside>
+</section>
+
+<section class="slide is-plain" id="ley-control" data-section="Método" data-title="Ley de control: 4 términos">
+<header class="s-head"><p class="kicker">ley de control · un paso por fotograma</p><h2 class="s-title">Ley de control: 4 términos</h2></header>
+<div class="s-body cols">
+  <div class="stack">
+    <p class="eq">w = sat<sub>±w_máx</sub>[ −K′<sub>p</sub>·e − K′<sub>p</sub>·T<sub>d</sub>·Δē/T</p>
+    <p class="eq" style="margin-top:.5rem">+ k_ff·v·κ − k_hor·e_hor ]</p>
+    <div class="chips-eq">
+      <span class="chip">PID (I = 0)</span>
+      <span class="chip">prealimentación</span>
+      <span class="chip">horizonte</span>
+    </div>
+  </div>
+  <aside class="stack">
+    <div class="panel">
+      <div class="kv"><span class="kv-k">e medido en</span><code>L = v·t_m</code></div>
+      <div class="kv"><span class="kv-k">ganancia</span><code>K′<sub>p</sub> = K_p/(1 + k_v·v)</code></div>
+      <div class="kv"><span class="kv-k">velocidad</span><code>v = v_máx/(1 + k_vc·|κ_lejos|)</code></div>
+      <span class="chip" style="margin-top:.4rem">13 parámetros · percepción 1,2 ms por fotograma</span>
+    </div>
+    <div class="panel chispa" data-step>
+      <p><b>Perfil de velocidad:</b> v = v_máx/(1 + k_vc·|κ_lejos|), recortado a [v_min, v_máx], con aceleración/frenado limitadas.</p>
+      <p class="mono-eqn"><code>e = −F·Y(L)/L</code></p>
+    </div>
+  </aside>
+</div>
+<aside class="notes">Parto del PID de dos grados de libertad del temario, con derivada filtrada y anti-windup, y le añado cuatro cosas: mirar más lejos cuanto más rápido voy, girar lo que pide la curva, el término del horizonte y un perfil de velocidad que frena según la curva lejana.<br><br>Fuente: <code>main.pdf</code> (§4, Ecu. 6–8).</aside>
+</section>
+
+<section class="slide" id="terminos" data-section="Método" data-title="Origen de cada término">
+  <header class="s-head">
+    <p class="kicker">cada parámetro resuelve un problema observado</p>
+    <h2 class="s-title">Origen de cada término</h2>
+  </header>
+  <div class="s-body stack">
+    <table class="tp-tabla">
+      <thead><tr><th>Término</th><th>Por qué apareció</th><th>Qué hace</th><th>Valor final</th></tr></thead>
+      <tbody>
+        <tr><td>Mirada t_m</td><td>zigzag a 22 m/s: la D aportaba más que la P</td><td>cero en −1/t_m; v desaparece del lazo</td><td>0,116 s (techo: Z_máx/v = 0,137)</td></tr>
+        <tr><td>Ganancia programada k_v</td><td>ganancia creciente con v</td><td>redundante con la mirada</td><td>0,016 → 0,0005 s/m</td></tr>
+        <tr><td>Prealimentación k_ff</td><td>error permanente en curva (1 − k_ff)vκ/K′_p</td><td>da el giro vκ que pide el arco</td><td>0,643</td></tr>
+        <tr><td>Horizonte k_hor</td><td>la observación de partida</td><td>prealimentación y realimentación</td><td>0,0357</td></tr>
+        <tr><td>Derivada T_d, N</td><td>amortiguar el zigzag</td><td>τ_d = 8,5 ms: casi no filtra</td><td>0,0632 s · 7,42</td></tr>
+        <tr><td>Integral T_i</td><td>—</td><td>planta ya de tipo 2; restaría 90°</td><td>0 (desactivada)</td></tr>
+        <tr><td>Saturación w_máx</td><td>radio mínimo R = v/w_máx</td><td>límite estructural</td><td>14 rad/s</td></tr>
+      </tbody>
+    </table>
+    <p class="note">Reparto de la anticipación: r_a = k_ff + k_hor·F·Z̄/(2v) = 0,643 + 0,351 = 0,99 ≈ 1 → la anticipación cubre el giro teórico de la curva (antes: 1,57 → 1,38 → 1,08).</p>
+  </div>
+  <aside class="notes"><p>Ningún término está por estética. Con la mirada adelantada la velocidad se cancela de la función de transferencia, y el optimizador lo confirmó por su cuenta llevando la ganancia programada a casi cero. Y la suma de prealimentación y horizonte acabó dando prácticamente el giro exacto que pide cada curva.<br><br>Fuente: <code>main.pdf</code> (§4, Tabla VI).</p></aside>
+</section>
+
+<section class="slide" id="optimizador" data-section="Método" data-title="TPE + 4 extensiones">
+<header class="s-head"><p class="kicker">optimización bayesiana · Optuna, TPE multivariante</p><h2 class="s-title">TPE + 4 extensiones</h2></header>
+<div class="s-body cols" style="align-items:start">
+  <div class="stack">
+    <div class="panel"><p class="mono-eqn" style="font-size:1.3rem;line-height:1.6">J = t_vuelta + α·e_rms/100 + β·n_±w<br>J_fallo = 60·(2 − f)</p><p class="note" style="text-align:center">una vuelta buena ≈ 5–11 · una fallida 60–120<br>α = 0,5 · β = 0,1 · último estudio: α = 2,0 · β = 0,3</p></div>
+    <div class="chip-fila" data-step>
+      <span class="chip">miles de ensayos, no millones</span>
+      <span class="chip">J con saltos: 10 → 60–120</span>
+      <span class="chip">ruidoso: 44–48 % de repetición en el borde</span>
+      <span class="chip">10–11 dimensiones</span>
+      <span class="chip">el espacio cambia durante el estudio</span>
+    </div>
+  </div>
+  <aside class="stack">
+    <ol class="etapas v">
+      <li data-step><b style="font-size:1.05rem">Ventana móvil</b><small style="font-size:.95rem">si los mejores rozan el borde, se desplaza un 25 % → v_máx de 16–40 a 93–102 m/s</small></li>
+      <li data-step><b style="font-size:1.05rem">Ensayos en caliente</b><small style="font-size:.95rem">combinaciones a mano desde el panel</small></li>
+      <li data-step><b style="font-size:1.05rem">Clasificación por repeticiones</b><small style="font-size:.95rem">el #595 se confirmó 24 veces y completó 2</small></li>
+      <li data-step><b style="font-size:1.05rem">Repetición inmediata</b><small style="font-size:.95rem">hasta 5 veces; se abandona al primer fallo</small></li>
+    </ol>
+    <p class="note" data-step style="font-size:.92rem;line-height:1.4">Por qué TPE: coste O(n log n), solo usa el orden de J, admite cola, importación y persistencia. Descartados: GP, CMA-ES, rejilla.</p>
+  </aside>
+</div>
+<aside class="notes">Cada evaluación es una vuelta en tiempo real, así que el presupuesto son miles. TPE encaja, pero tiene defectos que aparecieron en la práctica: premiaba vueltas con suerte y se quedaba en los bordes. Las cuatro extensiones corrigen eso. Lo que no puede corregir es un límite de estructura: para eso está el macroanálisis.<br><br>Fuente: <code>main.pdf</code> (§5, Fig. 3–5).</aside>
+</section>
+
+<section class="slide" id="macroanalisis" data-section="Método" data-title="Macroanálisis">
+<header class="s-head"><p class="kicker">macroanálisis · tools/optimizador/macro_analisis.py</p><h2 class="s-title">Macroanálisis</h2></header>
+<div class="s-body" style="display:flex;flex-direction:column;gap:34px">
+  <div class="tp-cifras" style="--n:4;height:auto">
+    <div><span class="cifra" data-value="5531"></span><p class="label">ensayos (simple_v1–v7)</p></div>
+    <div><span class="cifra" data-value="1346"></span><p class="label">vueltas en 15 barridos</p></div>
+    <div><span class="cifra" data-value="7872"></span><p class="label">vueltas con telemetría por fotograma</p></div>
+    <div><span class="cifra" data-value="4599"></span><p class="label">combinaciones exactas</p></div>
+  </div>
+  <ol class="etapas">
+    <li data-step><b>Separar métricas</b><small>completar, tiempo de las completas y oscilación (J mezcla escalas)</small></li>
+    <li data-step><b>Bosque aleatorio</b><small>importancia por permutación, suma 1, validación cruzada 5 particiones</small></li>
+    <li data-step><b>Solo si predice</b><small>AUC para completar, R² para continuas; si R² ≤ 0,10 no se interpreta</small></li>
+    <li data-step><b>Tres regímenes</b><small>w_máx = 6 (v1–v3), 12 (v4–v5), 14 (v6–v7)</small></li>
+    <li data-step><b>Confirmar</b><small>barridos de un parámetro barajados, 20–40 vueltas por valor; Kruskal–Wallis y Fisher; elección por cota de Wilson</small></li>
+  </ol>
+</div>
+<aside class="notes">El optimizador explora, pero no explica. Junté todos los ensayos, separé las métricas porque J mezcla tiempos de 5 con fallos de 100, y medí la importancia solo donde el modelo predice fuera de muestra. Y lo hice por régimen de giro máximo, porque, como vamos a ver, quién manda cambia con él.<br><br>Fuente: <code>main.pdf</code> (§6, Tabla V–VII).</aside>
+</section>
+
+<section class="slide" id="evolucion" data-section="Resultados" data-title="Cada salto, un cambio">
+<header class="s-head"><p class="kicker">evolución · tiempo por vuelta con 0,35 s de reinicio</p><h2 class="s-title">Cada salto, un cambio</h2></header>
+<div class="s-body cols" style="align-items:stretch">
+  <figure class="grafico" data-tipo="columnas" data-unidad=" s" data-dec="2" data-cero data-resalta="Final">
+    <script type="application/json">{"datos": [["P, 10 m/s", 43.4], ["PID manual", 20.2], ["+ horizonte", 15.1], ["ventana, w6", 8.95], ["w12", 6.4], ["barridos", 5.76], ["v5, 95 m/s", 5.25], ["w14, 99 m/s", 5.0], ["Final", 5.29]]}</script>
+    <figcaption>Tabla IV · medianas de tiempo por vuelta (0,35 s de reinicio). Datos reales del paper.</figcaption>
+  </figure>
+  <aside class="stack">
+    <div class="panel" data-step><p><b>Horizonte</b> (v2): 20,2 → 15,1 s · completas del 85 al <b>99 %</b></p></div>
+    <div class="panel" data-step><p><b>Liberar el giro</b> (w_máx 6 → 12 → 14): 8,95 → 6,4 s · w14 a 99 m/s da ≈ 5,0 s con 60–76 % de completas</p></div>
+    <div class="panel" data-step><p><b>v_máx alto</b> con el PID reajustado: el final es 5,29 s al 97 % (w14_v93_v6)</p></div>
+  </aside>
+</div>
+<aside class="notes">El tiempo no baja en rampa, baja en escalones, y cada escalón coincide con un cambio de estructura, no con un ajuste fino. Entre escalones la tasa de vueltas completas cae al 50–60 %: el optimizador vive en el borde de estabilidad.<br><br>Fuente: <code>main.pdf</code> (Tabla IV).</aside>
+</section>
+
+<section class="slide" id="limite-giro" data-section="Resultados" data-title="El límite era el giro máximo">
+<header class="s-head"><p class="kicker">H4 · el optimizador se estanca; el macroanálisis encuentra por qué</p><h2 class="s-title">El límite era el giro máximo</h2></header>
+<div class="s-body cols" style="align-items:start">
+  <div class="stack">
+    <div class="tp-cifras" style="--n:2;height:auto;grid-template-columns:1fr 1fr">
+      <div><span class="cifra" data-value="91" data-suf=" %"></span><p class="note">de los fallos en las chicanes (simple_v3)</p></div>
+      <div><p class="value big-val">41–60<small> %</small></p><p class="note">giro saturado en la chicane norte (41 % pasadas, 60 % choques)</p></div>
+    </div>
+    <table class="tp-tabla tabla-compacta" data-step>
+      <thead><tr><th>régimen</th><th>completas</th><th>mediana</th></tr></thead>
+      <tbody>
+        <tr><td>w_máx 6 (simple_v3)</td><td>19/20</td><td>9,2 → 8,95 s (450 ensayos)</td></tr>
+        <tr><td>≥ 7 (barrido)</td><td>140/140</td><td>el tiempo no cambia (perfil igual)</td></tr>
+        <tr><td>12 (simple_v4)</td><td>94 %</td><td>8,95 → 6,4 s · k_vc 7,6 → 1,9</td></tr>
+        <tr class="on"><td>14 (final, v6)</td><td>63/65 (97 %)</td><td>5,29 s · 93 m/s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <aside class="stack">
+    <div class="panel rayo" data-step>
+      <p class="lead">Con w_máx = 6 el radio mínimo a 37 m/s es 6 m: el coche no podía trazar la chicane.</p>
+      <p>14 como compromiso: con ≥ 16 se pasa en la primera curva.</p>
+    </div>
+  </aside>
+</div>
+<aside class="notes">Aquí está la lección metodológica. TPE ajustaba parámetros dentro de una estructura que tenía un techo: el giro máximo. Con 6 rad/s el coche físicamente no podía trazar la chicane a esa velocidad. Lo vio el macroanálisis, no el optimizador, y lo confirmó un barrido de un parámetro.<br><br>Fuente: <code>main.pdf</code> (§6–§7, Tabla V–VI).</aside>
+</section>
+
+<section class="slide" id="pesos" data-section="Resultados" data-title="Qué decide cada métrica">
+<header class="s-head"><p class="kicker">importancia por permutación (Tabla VI · suma 1), por régimen de w_máx</p><h2 class="s-title">Qué decide cada métrica</h2></header>
+<div class="s-body cols" style="align-items:start">
+  <figure class="grafico" data-tipo="columnas" data-dec="2" data-eje-y="importancia (suma 1)" style="height:460px;margin:0">
+    <script type="application/json">{"etiquetas": ["v_max", "k_v_curva", "k_hor", "td", "kp", "k_ff", "t_mirar"], "series": [{"nombre": "w_máx = 6 (AUC 0,96)", "valores": [0.11, 0.69, 0.14, 0.00, 0.00, 0.01, 0.03]}, {"nombre": "w_máx = 12 (AUC 0,71)", "valores": [0.45, 0.18, 0.05, 0.04, 0.04, 0.04, 0.04]}, {"nombre": "w_máx = 14 (AUC 0,72)", "valores": [0.04, 0.06, 0.14, 0.31, 0.11, 0.06, 0.07]}]}</script>
+  </figure>
+  <aside class="stack">
+    <div class="panel" data-step><p><b>El tiempo es v_máx</b> en los tres regímenes: 88–98 % (R² 0,90–0,99).</p></div>
+    <div class="panel" data-step><p><b>La fiabilidad cambia de dueño:</b> w6 → frenar · w12 → v_máx 45 % · w14 → T_d 31 %, k_hor 14 %, K_p 11 %.</p></div>
+    <div class="panel" data-step><p><b>La oscilación es k_hor</b> (92 % con w6).</p></div>
+  </aside>
+</div>
+<aside class="notes">Este es el corazón del macroanálisis. Con poco giro, la fiabilidad la decide cuánto frenas. Con giro de sobra, por primera vez pesan las ganancias clásicas del PID: la derivada, sobre todo. Y cuanto más rápido, más azar: por encima de 97 m/s ningún parámetro predice si la vuelta termina. La oscilación es k_hor (92 % con w6); en los rápidos no predice (R² ≤ 0,10).<br><br>Interacción K_p × T_d (w14): con T_d ≥ 0,069 y K_p ≥ 0,011 se completa el ≈ 68 %; con ambos bajos, menos del 50 %.<br><br>Fuente: <code>main.pdf</code> (Tabla VI, §6).</aside>
+</section>
+
+<section class="slide" id="horizonte" data-section="Resultados" data-title="Horizonte: ni poco ni filtrado">
+<header class="s-head"><p class="kicker">H1 · el horizonte es realimentación, no solo prealimentación</p><h2 class="s-title">Horizonte: ni poco ni filtrado</h2></header>
+<div class="s-body stack" style="gap:28px">
+  <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:44px;align-items:start">
+    <div class="stack" style="gap:14px">
+      <table class="tp-tabla tabla-compacta" data-step>
+        <thead><tr><th>k_hor</th><th>completas</th><th>mediana</th><th>J media</th><th>n_±w</th></tr></thead>
+        <tbody>
+          <tr><td>0,03</td><td>6/20</td><td>5,97 s</td><td>54,6</td><td>1,92</td></tr>
+          <tr class="on"><td>0,04</td><td>20/20</td><td>5,92 s</td><td>7,3</td><td>2,00</td></tr>
+          <tr><td>0,05</td><td>19/20</td><td>5,87 s</td><td>10,5</td><td>2,34</td></tr>
+          <tr><td>0,064</td><td>15/20</td><td>5,90 s</td><td>26,1</td><td>3,74</td></tr>
+        </tbody>
+      </table>
+      <p class="note">poco horizonte no anticipa; mucho hace zigzag · óptimo que baja con v: 0,064 (75) → 0,036 (93 m/s)</p>
+      <div class="panel rayo" data-step><p><b>Filtro paso bajo en e_hor</b> (τ = 0,05–0,15 s): <b>0/20</b> frente a 15/20 sin filtro.</p></div>
+    </div>
+    <div class="stack" style="gap:14px">
+      <table class="tp-tabla tabla-compacta" data-step>
+        <thead><tr><th>Configuración</th><th>ρ</th><th>MG</th><th>Observado</th></tr></thead>
+        <tbody>
+          <tr><td>P cercano, 20 m/s</td><td>1,197</td><td>0</td><td>oscila</td></tr>
+          <tr><td>P + mirada, 93 m/s</td><td>0,926</td><td>20,8</td><td>—</td></tr>
+          <tr class="on"><td>Final, 93 m/s</td><td>0,681</td><td>5,2</td><td><b>63/65</b></td></tr>
+          <tr><td>k_hor = 0,064</td><td>0,489</td><td>2,3</td><td>zigzag</td></tr>
+          <tr><td>k_hor = 0,10</td><td>1,182</td><td>0</td><td>más fallos</td></tr>
+          <tr><td>Filtro 0,10 s, 88 m/s</td><td>0,984</td><td>8,8</td><td>0/20</td></tr>
+        </tbody>
+      </table>
+      <p class="note">k_hor crítico ≈ 0,093 · filtrar sube el margen pero lleva ρ a ~1: apenas amortigua.</p>
+    </div>
+  </div>
+  <div class="franja-cifra" data-step>
+    <span class="cifra" data-value="92" data-suf=" %"></span><p class="note" style="color:var(--fg-2)">del giro lo ponen FF + HOR a más de 35 m/s<br>(P + D: 8–27 %)</p>
+  </div>
+</div>
+<aside class="notes">La intuición era buena, pero con un matiz: el horizonte también realimenta rumbo y posición. Por eso filtrarlo, aunque sea un fotograma, destruye el lazo, y por eso su ganancia tiene que bajar con la velocidad. El modelo discreto reproduce las dos cosas. Y al final el controlador es de anticipación: el PID solo corrige el resto.<br><br>Fuente: <code>main.pdf</code> (Tabla V, VII).</aside>
+</section>
+
+<section class="slide" id="decision" data-section="Resultados" data-title="Elección por cota de Wilson">
+<header class="s-head"><p class="kicker">selección final · 56 combinaciones con ≥ 20 vueltas</p><h2 class="s-title">Elección por cota de Wilson</h2></header>
+<div class="s-body cols" style="align-items:start">
+  <div class="stack">
+    <table class="tp-tabla tabla-compacta" data-step>
+      <thead><tr><th>Combinación</th><th>Vueltas</th><th>Completas</th><th>Cota 95 %</th><th>Mediana</th></tr></thead>
+      <tbody>
+        <tr class="on"><td><b>w14_v93_v6</b></td><td><b>65</b></td><td><b>63 (97 %)</b></td><td><b>0,89</b></td><td><b>5,29 s</b></td></tr>
+        <tr><td>misma a 92 m/s</td><td>40</td><td>37 (92 %)</td><td>0,80</td><td>5,34 s</td></tr>
+        <tr><td>misma a 98 m/s</td><td>20</td><td>19 (95 %)</td><td>0,76</td><td>5,07 s</td></tr>
+        <tr><td>w14_v95_kvc18</td><td>41</td><td>35 (85 %)</td><td>0,72</td><td>5,19 s</td></tr>
+        <tr><td>w12_v86_kh045</td><td>20</td><td>20 (100 %)</td><td>0,84</td><td>5,76 s</td></tr>
+        <tr><td>mejor de simple_v7</td><td>10</td><td>10 (100 %)</td><td>0,72</td><td>5,30 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <aside class="stack">
+    <div class="panel" data-step><p>La cota castiga las rachas cortas: 10/10 → 0,72 y 20/20 → 0,84.</p></div>
+    <div class="panel" data-step><p>Las tandas al azar a 97, 99 y 99,7 m/s dieron 65–75 %: <b>fue suerte</b>.</p></div>
+    <div class="panel chispa" data-step><p><b>Elegida:</b> la mayor cota inferior de Wilson al 95 % de completa.</p></div>
+  </aside>
+</div>
+<aside class="notes">No elegí la vuelta más rápida, sino la combinación con mayor fiabilidad demostrada: 63 de 65, cota del 89 %. A 98 m/s la misma combinación dio 19/20 a 5,07 s, pero a 97, 99 y 99,7 m/s el mismo lote dio 65–75 %: la elección se apoya en la cota, no en una sola tanda. No la vuelta más rápida, sino la más fiable demostrada.<br><br>Fuente: <code>main.pdf</code> (Tabla VIII).</aside>
+</section>
+
+<section class="slide" id="cierre" data-section="Resultados" data-title="Cinco hipótesis, tres ideas">
+<header class="s-head"><p class="kicker">discusión · contraste de hipótesis</p><h2 class="s-title">Cinco hipótesis, tres ideas</h2></header>
+<div class="s-body stack">
+  <div class="cols even" style="align-items:start">
+    <ul class="checklist">
+      <li data-step data-end="ok"><b>H1</b> aceptada con matices · 16 % de completas con k_hor &lt; 0,02 frente a 57–65 %; su óptimo baja con v y no admite filtro</li>
+      <li data-step data-end="err"><b>H2</b> rechazada · el fotograma llega entero; percepción 1,2 ms frente a 50 ms</li>
+      <li data-step data-end="ok"><b>H3</b> aceptada · k_v → 0,0005; invariancia con v en el modelo</li>
+      <li data-step data-end="warn"><b>H4</b> aceptada con matices · TPE llegó a 8,95 s; el salto a 5,29 s necesitó el macroanálisis</li>
+      <li data-step data-end="ok"><b>H5</b> aceptada (efecto moderado) · T_d 31 %, K_p 11 % con w14; AUC 0,72</li>
+    </ul>
+    <div class="stack">
+      <div class="panel" data-step><p><b>El optimizador explora, pero no explica.</b> Los barridos barajados y el macroanálisis encontraron el límite estructural.</p></div>
+      <div class="panel" data-step><p><b>La anticipación decide hasta dónde se llega; la calidad del PID, con qué fiabilidad.</b></p></div>
+      <div class="panel" data-step><p><b>El límite ya es el sensor:</b> 20 Hz y 12,7 m → a 93 m/s la primera curva se ve solo 2,7 fotogramas antes.</p></div>
+    </div>
+  </div>
+  <div class="franja-chips" data-step>
+    <span class="micro-label">trabajo futuro</span>
+    <span class="chip">separar curvas y rumbo</span>
+    <span class="chip">programar k_hor con v</span>
+    <span class="chip">otros 5 circuitos</span>
+    <span class="chip">MPC / polos</span>
+    <span class="chip">optimizar la cota</span>
+  </div>
+</div>
+<aside class="notes">Cinco de cinco hipótesis evaluadas: cuatro con apoyo y una con matices. La lectura por filas no aporta nada en simulación porque la imagen llega entera. Me quedo con dos ideas: el optimizador explora pero no explica, y hoy el límite está en el sensor. Trabajo futuro: separar curva y rumbo en e_hor; programar k_hor con v; otros 5 circuitos; comparar con MPC / asignación de polos; optimizar la cota de Wilson directamente.<br><br>Fuente: <code>main.pdf</code>.</aside>
+</section>
+
+</div>
+</main>
+
+<script>window.MOTOR_PICK = ['suizo', 'nube', 'noche'];</script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/SplitText.min.js"></script>
+<script src="../../../../Proyectos/modelo-llm-optimizado/trabajo/motopress-qwen/themes/meta.js"></script>
+<script src="../../../../Proyectos/modelo-llm-optimizado/trabajo/motopress-qwen/engine/engine.js"></script>
+<script src="../../../../Proyectos/modelo-llm-optimizado/trabajo/motopress-qwen/fx/sistema.js"></script>
+<script src="../../../../Proyectos/modelo-llm-optimizado/trabajo/motopress-qwen/fx/fondos.js"></script>
+<script src="../../../../Proyectos/modelo-llm-optimizado/trabajo/motopress-qwen/fx/piezas.js"></script>
+<script src="../../../../Proyectos/modelo-llm-optimizado/trabajo/motopress-qwen/fx/grafico.js"></script>
+</body>
+</html>

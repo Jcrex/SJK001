@@ -1,0 +1,17 @@
+/* Estilos propios de «PID con anticipación por horizonte». Solo tokens de color (var(--…)). */
+
+.paper { background: #fff; /* color-literal */ border-radius: 10px; padding: 14px; }
+.paper .readout { color: #222; /* color-literal */ }
+.paper .readout dt { color: #555; /* color-literal */ }
+.paper .readout dd { color: #111; /* color-literal */ }
+.impreso { max-width: 100%; height: auto; display: block; }
+
+.bento .panel { padding: 16px 22px; }
+.bento .panel h3 { font: 600 24px/1.2 var(--font-display); color: var(--fg); margin: 0 0 10px; }
+.bento .panel p { margin: 0; font-size: 23px; line-height: 1.42; color: var(--fg-2); }
+.bento .panel .chip { font-size: 22px; padding: 6px 12px; line-height: 1.3; margin-top: 10px; display: block; width: 100%; }
+
+.paper { padding: 10px; }
+.paper img { width: 100%; height: auto; display: block; }
+.cols .stack > .paper { padding-bottom: 10px; }
+.cols .paper + .note { margin-top: 12px; }
