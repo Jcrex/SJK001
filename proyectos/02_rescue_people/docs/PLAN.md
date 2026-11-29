@@ -31,7 +31,7 @@ Los datos del simulador en los que se basa este plan están en [`ENTORNO.md`](EN
 
 **Condiciones de seguridad, válidas en cualquier estado:**
 
-- Batería por debajo del umbral de regreso, estimado con la distancia al barco y el consumo medido.
+- Batería por debajo del umbral de regreso, estimado con la distancia al barco y el consumo. El dron **no tiene batería simulada** (Fase 0), así que el nodo lleva su propio modelo de consumo según el tiempo y la velocidad.
 - Se pierde la imagen o la pose más de 1 s: el dron se queda quieto.
 - Tiempo máximo de misión.
 
@@ -45,12 +45,12 @@ La idea de partida es que **casi toda la imagen es agua de un color conocido**. 
 
 ```
 imagen BGR 320×240
-  │ 1. HSV + máscara de agua (H≈90–115, S medio) ──▶ invertir = "no agua"
+  │ 1. HSV + máscara de agua (H 95–110, S 80–125, V 120–150; medido) ──▶ invertir = "no agua"
   │ 2. morfología: abrir (quita brillos sueltos) y cerrar (une el cuerpo)
   │ 3. connectedComponentsWithStats ──▶ manchas: caja, área, centroide
   │ 4. clasificar cada mancha por color, área esperada a la altura h y forma
   │       ├─ verde (H≈60, S alto)      ──▶ PLATAFORMA (aterrizaje)
-  │       ├─ blanca, alargada, área ≈ 1.95·(f/h)² px ──▶ CANDIDATO A CIVIL
+  │       ├─ gris verdosa (S < 45), alargada, área ≈ 1.95·(f/h)² px ──▶ CANDIDATO A CIVIL
   │       └─ el resto (barco, espuma, bordes) ──▶ descartar
   │ 5. por cada candidato (submatriz):
   │       a. orientación: momentos de 2.º orden → ángulo del eje largo
@@ -64,21 +64,21 @@ detecciones: (u, v) de la cara en la imagen, ángulo, puntuación
 
 ### 2.1 Máscara de agua (segmentación por color)
 
-- En la textura, el agua tiene HSV ≈ (100, 117, 153) con poca dispersión. En Gazebo la luz y el *shader* la cambian, así que **el rango se mide en la Fase 1** con histogramas H y S de fotogramas reales. Se empieza con H ∈ [85, 115] y S ∈ [50, 200].
-- El cuerpo blanco tiene S ≈ 0 y V alto, y la plataforma tiene H ≈ 60 con S = 255. Los dos quedan muy lejos del agua en HSV, así que basta un umbral (sin aprendizaje).
+- **Medido en la Fase 0** (ENTORNO §2.1): el agua tiene H 102 (95–110), S 89–112 y V 131–142, muy estable entre 3 y 20 m aunque refleje el cielo. La máscara empieza en H ∈ [95, 110], S ∈ [80, 125] y V ∈ [120, 150]. La Fase 1 la ajusta con más capturas.
+- **El cuerpo no es blanco: es gris verdoso** (H 59, **S ≈ 25**, V 125), así que se separa del agua solo con la saturación. La cara tiene H 16–20, y la plataforma H 60 con S alta. Basta con umbrales; no hace falta aprendizaje.
 - Opcional, si el agua cambia mucho de un fotograma a otro: un modelo adaptativo (media y desviación del agua actualizadas con los píxeles que quedan fuera de las manchas).
 
 ### 2.2 Submatrices (segmentación por objeto)
 
 - `cv::connectedComponentsWithStats` da cada mancha con su caja, su área y su centroide en una sola pasada.
 - **Filtro por tamaño según la altura.** El área esperada de un civil es ≈ 1.95·(f/h)² px: ~1550 px a 10 m y ~690 px a 15 m. Así se descartan la espuma y los objetos grandes, y la altura viene de la pose del dron.
-- **Forma.** La caja mínima girada (`minAreaRect`) debe tener una proporción de ≈ 2 : 1. Se mide también qué parte de la mancha es blanca.
+- **Forma.** La caja mínima girada (`minAreaRect`) debe tener una proporción de ≈ 2 : 1. Se mide también qué parte de la mancha tiene S baja (cuerpo).
 - La ROI se recorta con un margen del 20 % para no cortar la cabeza.
 
 ### 2.3 Enderezar la ROI y buscar la cara
 
 - **Ángulo:** $\theta = \tfrac12\,\mathrm{atan2}(2\mu_{11},\ \mu_{20}-\mu_{02})$ con `cv::moments` de la máscara. Da el eje largo del cuerpo con una duda de 180°.
-- **Sentido:** el centroide de los píxeles de color (ni agua ni blanco), que son la piel y el pelo, cae del lado de la cabeza. Si no está claro, se prueban θ y θ + 180°.
+- **Sentido:** el centroide de los píxeles de tono cálido (H < 35: piel y pelo) cae del lado de la cabeza. Si no está claro, se prueban θ y θ + 180°.
 - **Corregir el estiramiento:** se encoge la ROI ×0.71 en vertical para que la cara recupere su proporción (ver ENTORNO §2.1).
 - **Haar** (`haarcascade_frontalface_default.xml`, el del ejercicio) sobre la mitad de arriba de la ROI enderezada, con `minSize` según la altura. Hay que **medir** `scaleFactor` (1.05–1.2) y `minNeighbors` (3–6).
 - **Plan B**, si Haar falla con estas caras: probar `lbpcascade_frontalface` (más rápido) o el detector DNN `res10_300x300_ssd` del módulo `dnn` de OpenCV 4.5 (más robusto al giro). Se comparan en la Fase 2.
@@ -116,7 +116,7 @@ y_{cuerpo} &= -\frac{(u - c_x)\,h}{f} &&\text{(hacia la izquierda)}\\
 ```
 
 - Hay que **comprobar los signos y el giro de los ejes de la imagen** respecto al cuerpo en la Fase 0. Para ello se pone el dron encima de la plataforma verde, cuya posición se conoce, y se mueve en +x y en +y.
-- *h* es la altura **sobre el agua**: la *z* del estimador más la altura del punto de despegue (el dron sale de la cubierta del barco, ~1.3 m) **[verificar]**.
+- *h* es la altura **sobre el agua**, que es **directamente la *z* de `earth`** ✔: el marco `earth` es el mundo de Gazebo, con el agua en z = 0, y el dron posado en la plataforma da z = 1.405. Los signos y ejes de arriba están **comprobados** (ENTORNO §3): arriba en la imagen es +x del cuerpo e izquierda es +y.
 - **Inclinación:** se usa el rayo completo $K^{-1}[u, v, 1]^T$ girado con roll, pitch y yaw (de la IMU o de la pose) y se corta con el plano z = 0. Esto es necesario cuando se mide en movimiento.
 - **GPS:** `GeographicLib::LocalCartesian` con origen en el barco (40°16'48.2" N, 3°49'03.5" W) da latitud y longitud. También se pueden dar las coordenadas UTM (zona 30N) con `UTMUPS`.
 - **Registro sin repetir:** cada civil se guarda con su posición, su número de observaciones y sus descriptores. Una detección a menos de **2 m** de un civil ya registrado (la separación mínima entre civiles es 4.24 m) se suma a ese civil y actualiza la media de su posición. Si no hay ninguno cerca, se crea uno nuevo. En caso de duda, deciden los descriptores (§2.4).
@@ -130,7 +130,8 @@ Para cada civil se guarda: id, (u, v) en el fotograma de confirmación, (E, N) l
 - **Posición** (`motion_reference/pose`) en `TRANSITO`, `BARRIDO` y `REGRESO`, siguiendo puntos de paso.
 - **Velocidad** (`motion_reference/twist`) en los servos visuales: un PI sobre el error en píxeles pasado a metros, $e = (u - c_x, v - c_y)\cdot h/f$, con saturación y zona muerta. Es la experiencia del PID del proyecto 1, ahora en 2D, y con la altura como tercer eje.
 - **Patrón de búsqueda.** Una espiral cuadrada o un barrido en zigzag (*lawnmower*) alrededor de la pista GPS, con calles separadas `0.8 × huella` (≈ 7 m a 10 m de altura). Se cubre una zona de ~40 × 40 m. El yaw se mantiene fijo (modo *heads free*) para simplificar la proyección.
-- **Velocidad de barrido.** Limitada por el desenfoque y por cuántos fotogramas ve cada civil. A 10 m y 2 m/s cada fotograma avanza 6.7 cm (2 px), y un cuerpo de 3 m se ve en ~40 fotogramas. Se puede subir bastante; se ajusta en la Fase 4.
+- **Velocidad de barrido.** En modo posición el controlador la limita a **1.3 m/s** (Fase 0: 45 m en 42 s). Para ir más rápido se usa el modo velocidad (`motion_reference/twist`) con el patrón como guía. A 10 m y 2 m/s cada fotograma avanza 6.7 cm (2 px), y un cuerpo de 3 m se ve en ~40 fotogramas. Se ajusta en la Fase 4.
+- **Altura:** el control P deja un error de ≈ −0.1 m en reposo. Se usa la *z* medida, nunca la pedida.
 - **Aterrizaje.** Servo visual sobre la plataforma verde mientras se baja por tramos: la plataforma ocupa 25 px a 10 m y 84 px a 3 m.
 
 ---
@@ -181,7 +182,7 @@ Lo que no depende de ROS va en una biblioteca aparte, para **probarlo sin simula
 
 | Fase | Contenido | Entregable / medida |
 |---|---|---|
-| **0. Reconocimiento** | Lanzar el ejercicio, `ros2 topic list`, `ros2 node list`, `camera_info`. Despegue y aterrizaje a mano con un nodo mínimo. Confirmar el *namespace*, los ejes de `earth` (ENU o NWU), el origen y la altura del despegue, la batería y la orientación de la imagen ventral respecto al cuerpo. | ENTORNO.md sin ningún **[verificar]**. Capturas ventrales a 3, 5, 10 y 15 m guardadas en `datos/capturas/`. |
+| **0. Reconocimiento** ✔ *(2026-11-29)* | `tools/sim_local.sh` (mundo y dron sin la web), sonda de topics y vuelo de reconocimiento (`tools/sondas/`): ejes, centro y focal de la cámara, colores, velocidades, despegue y aterrizaje. Prueba rápida de Haar. | ENTORNO.md comprobado; 13 capturas a 3–20 m en `datos/capturas/`; `logs/fase0_vuelo_telemetria.csv`. |
 | **1. Segmentación** | Calibrar la máscara de agua con capturas reales. Componentes conexas, filtro por área según la altura y clasificación (civil, plataforma, otro). | Precisión y exhaustividad de los candidatos en las capturas. ms por fotograma. |
 | **2. Caras** | Enderezado, corrección ×0.71 y Haar en la ROI. Comparar con la imagen entera y con los planes B (LBP, DNN). Altura máxima a la que se confirma la cara. | Tabla de aciertos según la altura y el giro (sintética y real). ms por etapa. Elegir `h_conf`. |
 | **3. Geometría y registro** | Píxel → ENU → GPS con la corrección de inclinación. Registro sin repetir. Validar sobre la plataforma y sobre los civiles. | Error de posición < 0.5 m. Cero duplicados al pasar dos veces. |
@@ -193,9 +194,10 @@ Lo que no depende de ROS va en una biblioteca aparte, para **probarlo sin simula
 
 ## 8. Riesgos y preguntas abiertas
 
-- **Haar con caras pintadas en un plano, estiradas y vistas desde arriba.** Es el mayor riesgo. Se mitiga con el enderezado, la corrección de proporción y los planes B (§2.3), y se mide pronto (Fase 2) con imágenes sintéticas.
-- **El color del agua en Gazebo** puede variar con el reflejo del cielo y la posición del sol: máscara adaptativa (§2.1).
-- **Marco de referencia** (ENU frente a «Norte +x, Oeste +y» del enunciado) y **origen del despegue**: se resuelven en la Fase 0, antes de escribir la proyección.
-- **Batería:** puede que el modelo del ejercicio no tenga plugin. En ese caso, un modelo de consumo propio (por tiempo y velocidad) dentro del nodo.
+- **Haar con caras pintadas en un plano, estiradas y vistas desde arriba.** Sigue siendo el mayor riesgo. **La Fase 0 lo confirma:** sobre la imagen entera no encuentra la cara ni con ella derecha, y da falsos positivos en el agua. En la ROI encogida ×0.71 y ampliada ×2–3 sí la detecta a 4–5 m (ENTORNO §6). La Fase 2 lo mide en serio y compara con los planes B (§2.3).
+- **El color del agua:** la Fase 0 la ve estable. La máscara adaptativa (§2.1) queda como reserva.
+- ~~Marco de referencia y origen del despegue~~: resuelto en la Fase 0 (`earth` = mundo de Gazebo, ENU, agua en z = 0).
+- **La pose inicial que manda la web** no se conoce (`sim_local.sh` usa 0, 0, 1.4). La misión guarda como «casa» la pose del despegue y no depende de ella.
+- **Batería:** confirmado que no hay plugin. El nodo lleva su propio modelo de consumo (por tiempo y velocidad) y lo publica como `sensor_msgs/BatteryState` para la telemetría.
 - **«Volver a trabajar si se requiere»:** hay que decidir la interfaz (un servicio `~/nueva_mision` con la zona o la pista GPS) y si la segunda misión debe saltarse los civiles ya registrados.
 - **Entrega:** ¿paquete propio o fichero único en el editor de Unibotics? No cambia el diseño, solo el empaquetado final.
