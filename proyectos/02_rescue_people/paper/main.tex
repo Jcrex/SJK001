@@ -1,0 +1,763 @@
+\documentclass[conference,a4paper]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla,es-noshorthands,es-nodecimaldot]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,backgrounds}
+\usepackage[hidelinks]{hyperref}
+
+\renewcommand{\IEEEkeywordsname}{Palabras clave}
+\graphicspath{{figs/}}
+\newcommand{\figref}[1]{Fig.~\ref{#1}}
+
+\begin{document}
+
+\title{Búsqueda y rescate en el mar con un cuadricóptero autónomo:\\
+segmentación por color, reconocimiento facial y\\
+estrategias de cobertura evaluadas con 32 misiones}
+
+\author{\IEEEauthorblockN{Juan Carlos Rivas Pérez}
+\IEEEauthorblockA{Máster Universitario en Sistemas Inteligentes\\
+Universitat Jaume I, Castellón de la Plana, España\\
+juancarlosrivasperez20@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+Se estudia una misión de búsqueda y rescate en la que un cuadricóptero simulado (ROS~2, Gazebo y Aerostack2)
+despega de la plataforma verde de un barco, localiza con su cámara ventral a seis náufragos en el agua, los
+identifica por la cara, informa de sus coordenadas en la imagen, en metros locales y en GPS sin contar a nadie dos
+veces, y vuelve a aterrizar en la plataforma. La hipótesis de partida es que, como el agua tiene un color casi
+uniforme, basta con eliminarla por color para reducir la imagen a unas pocas submatrices, y que sobre ellas un
+detector facial clásico funciona donde sobre la imagen entera falla. La percepción combina una segmentación HSV
+sin aprendizaje, el enderezado de la región de la cabeza con una única transformación afín que deshace además el
+estiramiento de la textura, y un detector facial (Haar o YuNet). Las detecciones se proyectan al agua con la
+actitud completa del dron y se agrupan en un registro con votación. Con la telemetría de 40\,490 fotogramas,
+21\,694 pruebas de cara y 40 misiones completas, la segmentación no da ningún falso positivo en 23\,252 manchas;
+YuNet encuentra la cara en el 97\,\% de las regiones enderezadas, mientras que ninguna cascada Haar encuentra una
+sola en la imagen entera; y el registro confirma 178 de 192 civiles sin ningún duplicado. Un error que se atribuyó a
+un retraso de 170~ms resultó ser la inclinación del dron: $\Delta E = 1.06\,h\tan\theta$ ($r = 0.98$). Corregido,
+el error medio de posición baja de 0.17 a 0.04~m. Con un perfil de frenado $v \le \sqrt{2ad}$, la búsqueda en
+zigzag a 5~m/s encuentra a los seis civiles en 12 de 12 misiones, también con ellos repartidos al azar, en 119~s
+frente a los 338~s de partida. Una espiral de Arquímedes ascendente centrada en el primer contacto es la más rápida
+con los civiles agrupados (91~s), pero pierde civiles cuando están repartidos, salvo que complete la cobertura.
+\end{abstract}
+
+\begin{IEEEkeywords}
+búsqueda y rescate, vehículos aéreos no tripulados, segmentación por color, detección facial, Viola--Jones, YuNet,
+planificación de cobertura, espiral de Arquímedes, Aerostack2.
+\end{IEEEkeywords}
+
+% =====================================================================================================
+\section{Introducción}
+
+La búsqueda de personas en el agua es una de las aplicaciones más claras de los drones: cubren en minutos lo que a
+una embarcación le cuesta horas, y su cámara cenital ve a los náufragos sin el oleaje que los oculta desde la
+superficie \cite{erdos2013,lygouras2019}. En el ejercicio \emph{Rescue People} de JdeRobot Robotics Academy
+\cite{canas2020,rescuepeople}, un cuadricóptero simulado en Gazebo \cite{koenig2004} bajo ROS~2 \cite{macenski2022}
+y Aerostack2 \cite{aerostack2} debe despegar de un barco, encontrar a los civiles que flotan cerca de una posición
+GPS aproximada, reconocer sus caras, dar sus coordenadas y volver a la estación de carga, que es una plataforma de
+color verde puro.
+
+El planteamiento habitual pasa un detector facial por cada fotograma y proyecta las caras encontradas al suelo.
+En este problema no funciona: desde 12~m la cara ocupa unos 9~píxeles, cada civil flota con una orientación
+distinta y la textura está estirada en vertical. Sobre la imagen entera, la cascada del ejercicio no encuentra
+ninguna cara y da decenas de falsos positivos sobre el agua.
+
+Este trabajo ataca el problema desde el entorno. El agua tiene un color casi constante, así que eliminarla por
+color deja unas pocas submatrices, cada una con un objeto. Sobre cada submatriz se sabe la altura, la orientación
+del cuerpo y dónde está la cabeza, de modo que la cara se puede enderezar, devolver a su proporción y ampliar antes
+de buscarla. El resto del sistema (geometría, registro, control y búsqueda) se diseña para que esas detecciones
+locales se conviertan en una lista de civiles fiable y en una misión rápida.
+
+Las contribuciones son:
+\begin{enumerate}
+\item Una cadena de percepción sin aprendizaje para la segmentación: máscaras HSV medidas en el simulador,
+componentes conexas filtradas por el área esperada a cada altura, y la dirección de la cabeza a partir de la piel.
+\item Un enderezado de la región de la cabeza en una sola transformación afín (giro, corrección anisótropa
+$\times0.71$ y ampliación) que hace funcionar a los detectores clásicos y a YuNet, con controles negativos.
+\item El diagnóstico de un error de posición que parecía un retraso temporal y era la inclinación del dron, y la
+proyección con la actitud completa que lo elimina.
+\item Una misión completa en C++ con cinco estrategias de búsqueda, incluida una espiral de Arquímedes ascendente al
+primer contacto, un perfil de frenado y un mapa de cobertura, comparadas en 32 misiones, algunas con los civiles
+recolocados al azar.
+\end{enumerate}
+
+La Sección~\ref{sec:relacionados} revisa los trabajos relacionados. La~\ref{sec:problema} plantea el problema y
+la~\ref{sec:hipotesis}, las hipótesis. La~\ref{sec:metodos} describe los métodos, la~\ref{sec:resultados} los
+resultados y la~\ref{sec:discusion} los discute frente a las hipótesis. La~\ref{sec:conclusiones} concluye.
+
+% =====================================================================================================
+\section{Trabajos relacionados}\label{sec:relacionados}
+
+\textbf{Drones en búsqueda y rescate.} Erdos \emph{et~al.} \cite{erdos2013} describen un sistema completo para
+la búsqueda de una persona desde el aire, y Lygouras \emph{et~al.} \cite{lygouras2019} detectan nadadores con una
+red embarcada en un dron autónomo. La mayoría de los trabajos recientes usa redes profundas entrenadas con
+imágenes aéreas. Aquí el entorno es controlado y se prefiere un método explicable y medible pieza a pieza.
+
+\textbf{Detección facial.} El detector de Viola y Jones \cite{viola2001}, con la extensión de rasgos girados de
+Lienhart y Maydt \cite{lienhart2002}, es el que propone el ejercicio. Los patrones binarios locales (LBP)
+\cite{ojala2002} dan cascadas más rápidas. YuNet \cite{yunet2023} es un detector convolucional de menos de 100\,k
+parámetros incluido en OpenCV \cite{opencv}. Las cascadas solo toleran unos $\pm15^\circ$ de giro en el plano, de
+ahí la necesidad de enderezar.
+
+\textbf{Segmentación y forma.} La segmentación por umbrales en HSV \cite{smith1978} y el etiquetado de componentes
+conexas \cite{wu2009} son las herramientas clásicas cuando el fondo es homogéneo. Los momentos de Hu \cite{hu1962}
+dan una descripción de la forma invariante al giro y a la escala.
+
+\textbf{Geometría y localización.} La proyección de un píxel al suelo sigue el modelo \emph{pinhole} con la
+orientación de la cámara \cite{hartley2004}. Para un multicóptero, la orientación cambia en cuanto acelera
+\cite{mahony2012}. La conversión a coordenadas geodésicas usa GeographicLib \cite{karney2013}.
+
+\textbf{Cobertura y patrones de búsqueda.} Choset \cite{choset2001} y Galceran y Carreras \cite{galceran2013}
+revisan la planificación de cobertura; Cabreira \emph{et~al.} \cite{cabreira2019} lo hacen para drones. El manual
+IAMSAR \cite{iamsar} define los patrones estándar de salvamento: barrido en calles paralelas, cuadrado expansivo y
+sector. El orden de visita de varios objetivos es un problema del viajante, que se mejora localmente con 2-opt
+\cite{croes1958}.
+
+% =====================================================================================================
+\section{Planteamiento del problema}\label{sec:problema}
+
+\subsection{Plataforma}
+
+El simulador es la imagen \texttt{jderobot/robotics-backend} (ROS~2 Humble, Gazebo Harmonic). El dron es un
+cuadricóptero con dos cámaras de $320\times240$ píxeles a 30~Hz, una frontal y otra ventral; Aerostack2 le da
+control de posición y de velocidad. La Tabla~\ref{tab:plataforma} resume los datos medidos en la fase de
+reconocimiento con la simulación en marcha. Hay tres hechos que condicionan el diseño: el límite de 1.3~m/s no es
+del dron sino de la interfaz de Python del ejercicio; la simulación no tiene batería, así que la misión termina al
+aterrizar; y la plataforma no publica los parámetros de la cámara, que se midieron con la propia plataforma verde.
+
+\begin{table}[t]
+\centering
+\caption{Datos de la plataforma medidos en la fase 0}\label{tab:plataforma}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Dato & Valor \\
+\midrule
+Cámara ventral & $320\times240$, 30~Hz, HFOV 59$^\circ$ \\
+Focal & $f \approx 283$~px (calculada 282.8) \\
+Centro óptico & $(160, 120)$ = vertical del dron \\
+Marco \texttt{earth} & ENU del mundo, agua en $z=0$ \\
+Civiles & 6 planos de $1.5\times3$~m, cara $0.40\times0.81$~m \\
+Separación mínima & 4.24~m \\
+Pista GPS & 50.5~m del barco, rumbo 126$^\circ$ \\
+Plataforma & verde $0.9\times0.9$~m a 1.35~m \\
+Velocidad máx. (HAL Python / Gazebo) & 1.3~m/s / 5~m/s \\
+Aceleración máx. & 1~m/s$^2$ horizontal \\
+Batería & no simulada \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{La escena vista desde arriba}
+
+Cada civil es un plano con una textura: una silueta con los brazos abiertos y una foto de cara a color. La textura
+se pega en un plano de proporción distinta y la cara queda estirada en vertical un factor 1.41. En la imagen
+(\figref{fig:escena}), el agua es azul y muy estable (H~$= 102$, S~$\approx 105$), el cuerpo es gris verdoso
+(S~$\approx 25$) y la cara es la única zona de tono cálido.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fase0_civiles_alturas.png}
+\caption{Imagen de la cámara ventral sobre el grupo de civiles a 20, 15, 10 y 8~m. A 20~m caben cinco de los seis
+en una sola imagen; la cara ocupa entonces unos 6~píxeles.}
+\label{fig:escena}
+\end{figure}
+
+Con la cámara ventral a una altura $h$ sobre el agua, la huella en el agua, la escala y el área que ocupa un civil
+son
+\begin{equation}
+\text{huella} = \Big(\frac{320\,h}{f}, \frac{240\,h}{f}\Big),\qquad
+\frac{\text{px}}{\text{m}} = \frac{f}{h},\qquad
+A_{\text{civil}}(h) = 1.95\,\frac{f^2}{h^2},
+\label{eq:huella}
+\end{equation}
+con 1.95~m$^2$ la parte opaca del plano. A 12~m la huella es de $13.6\times10.2$~m, un civil ocupa unos 1085
+píxeles y su cara, 9.4~px de ancho: menos de la mitad de la ventana mínima de una cascada Haar ($24\times24$).
+
+\subsection{Objetivo}
+
+Encontrar a todos los civiles, dar sus coordenadas sin repetir ninguno y volver a la plataforma en el menor tiempo.
+El número de civiles no se da por conocido: la búsqueda termina cuando la zona está cubierta. Las posiciones reales
+del mundo solo se usan para evaluar.
+
+% =====================================================================================================
+\section{Hipótesis}\label{sec:hipotesis}
+
+Antes de implementar se plantearon cinco hipótesis falsables.
+\begin{description}
+\item[H1 (color).] Una segmentación HSV sin aprendizaje separa los civiles del agua y del barco. Se rechaza si da
+falsos positivos o pierde civiles enteros.
+\item[H2 (submatriz).] Un detector facial clásico funciona sobre la región de la cabeza enderezada y corregida
+aunque falle sobre la imagen entera. Se rechaza si el acierto en la región no supera claramente al de la imagen
+entera, o si dispara en regiones sin cara.
+\item[H3 (proyección).] Suponer el dron nivelado basta para situar a cada civil con menos de 0.5~m de error. Se
+rechaza si el error depende del movimiento del dron.
+\item[H4 (velocidad).] Subir la velocidad de búsqueda de 1.3 a 5~m/s reduce el tiempo sin perder civiles. Se
+rechaza si alguna misión rápida encuentra menos civiles que una lenta.
+\item[H5 (espiral).] Una espiral de Arquímedes ascendente centrada en el primer civil encontrado es más rápida que
+el barrido en zigzag y encuentra a todos. Se rechaza si pierde civiles o tarda más.
+\end{description}
+
+% =====================================================================================================
+\section{Materiales y métodos}\label{sec:metodos}
+
+\subsection{Arquitectura}
+
+Todo el código es C++ sobre ROS~2 y OpenCV~4.5. La lógica (percepción, geometría, registro, patrones y máquina de
+estados) es una biblioteca sin ROS, probada con 19 pruebas unitarias sobre capturas reales, imágenes sintéticas y
+un simulador cinemático. Un nodo traduce sus órdenes a Aerostack2 y publica las imágenes de depuración en la web
+del ejercicio (\figref{fig:arquitectura}).
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[
+  caja/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum height=7mm, fill=white},
+  flecha/.style={-{Stealth[length=2mm]}, thick},
+  estado/.style={draw, ellipse, font=\scriptsize, inner sep=1pt, minimum width=13mm, fill=white}]
+\node[caja] (img) {Imagen ventral\\$320\times240$};
+\node[caja, right=5mm of img] (seg) {Segmentación\\HSV + componentes};
+\node[caja, right=5mm of seg] (cara) {ROI enderezada\\+ detector facial};
+\node[caja, below=7mm of cara] (proy) {Proyección con\\actitud $\to$ (E, N)};
+\node[caja, left=5mm of proy] (reg) {Registro\\radio + 3 de 5};
+\node[caja, left=5mm of reg] (pose) {Pose y actitud\\(Aerostack2)};
+\draw[flecha] (img) -- (seg);
+\draw[flecha] (seg) -- (cara);
+\draw[flecha] (cara) -- (proy);
+\draw[flecha] (proy) -- (reg);
+\draw[flecha] (pose) -- (reg);
+\draw[flecha] (pose.north) to[bend left=20] (proy.north west);
+\node[estado, below=12mm of pose] (e1) {despegue};
+\node[estado, right=3mm of e1] (e2) {búsqueda};
+\node[estado, right=3mm of e2] (e3) {aproximación};
+\node[estado, right=3mm of e3] (e4) {regreso};
+\node[estado, below=5mm of e4] (e5) {centrar verde};
+\node[estado, left=3mm of e5] (e6) {aterrizaje};
+\draw[flecha] (e1) -- (e2);
+\draw[flecha] (e2) -- (e3);
+\draw[flecha] (e3) -- (e4);
+\draw[flecha] (e4) -- (e5);
+\draw[flecha] (e5) -- (e6);
+\draw[flecha, dashed] (reg.south) -- node[right, font=\scriptsize]{pistas} (e2.north);
+\begin{scope}[on background layer]
+\node[draw, dotted, fit=(e1)(e2)(e3)(e4)(e5)(e6), inner sep=2mm, label={[font=\scriptsize]below left:máquina de estados}] {};
+\end{scope}
+\end{tikzpicture}}
+\caption{Arquitectura. La percepción convierte cada fotograma en observaciones de civiles en metros; el registro
+las agrupa y la máquina de estados decide el siguiente punto de paso, que se manda a Aerostack2 con un límite de
+velocidad por eje. La aproximación solo visita a los civiles vistos y no confirmados.}
+\label{fig:arquitectura}
+\end{figure}
+
+\subsection{Segmentación}
+
+Cada píxel se clasifica por intervalos en HSV (escala de OpenCV), con los rangos medidos en el simulador:
+\begin{equation}
+\begin{aligned}
+\text{agua}   &: H\in[95,110],\ S\in[80,125],\ V\in[115,155],\\
+\text{cuerpo} &: H\in[50,70],\ S\in[15,45],\ V\in[90,170],\\
+\text{verde}  &: H\in[45,75],\ S\in[120,255],\\
+\text{piel}   &: (H\le 35 \lor H\ge 170),\ S\ge 40,\ V\ge 30.
+\end{aligned}
+\label{eq:hsv}
+\end{equation}
+La máscara de objetos es el complemento del agua tras una apertura de $3\times3$; sus componentes conexas
+\cite{wu2009} son las submatrices. Cada mancha $\mathcal{M}$ es plataforma si su fracción verde es $\ge 0.05$, y
+civil si su fracción de cuerpo es $\ge 0.35$ y $0.35 \le |\mathcal{M}|/A_{\text{civil}}(h) \le 2.2$. El barco es
+gris neutro (S~$\approx 0$) y no se confunde con un cuerpo aunque sea alargado (\figref{fig:hsv}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{02_hsv_rangos.png}
+\caption{Histogramas H--S y S--V de seis capturas reales con las cajas de \eqref{eq:hsv}. El cuerpo se separa del
+agua solo por la saturación.}
+\label{fig:hsv}
+\end{figure*}
+
+\subsection{Dirección de la cabeza y enderezado}
+
+La dirección de la cabeza es el vector del centroide de la mancha $(\bar u, \bar v)$ al centroide de la piel
+$(u_p, v_p)$, medido en sentido horario desde «arriba»:
+\begin{equation}
+\alpha = \operatorname{atan2}\big(u_p-\bar u,\ -(v_p-\bar v)\big).
+\end{equation}
+Esto evita la ambigüedad de $180^\circ$ del eje de momentos. Un solo \texttt{warpAffine} lleva la cabeza al centro
+de una salida de $W\times H$, la gira, deshace el estiramiento y la amplía hasta que la cara mida 48~px:
+\begin{equation}
+s = \min\Big(6, \frac{48}{0.40\,f/h}\Big),\quad
+M = \begin{bmatrix} s\cos\alpha & s\sin\alpha & t_x\\ -0.71\,s\sin\alpha & 0.71\,s\cos\alpha & t_y\end{bmatrix},
+\label{eq:afin}
+\end{equation}
+con $(t_x, t_y)$ tales que $(u_p, v_p)\mapsto(W/2, H/2)$. El factor $0.71\approx1/1.41$ devuelve a la cara su
+proporción. El centro de la cara encontrada vuelve a la imagen con $M^{-1}$.
+
+\subsection{Detectores}
+
+Se comparan cinco detectores sobre la misma región: tres cascadas Haar (la del ejercicio, \texttt{alt2} y
+\texttt{alt\_tree}), una LBP y YuNet. YuNet necesita la versión del modelo de 2022, la última compatible con
+OpenCV~4.5, y una entrada con lados múltiplos de 32, así que la región se rellena por la derecha y por abajo. Para
+cada civil se pasan dos controles negativos con la misma geometría: la región centrada en las piernas y una región
+de agua sin manchas.
+
+\subsection{Proyección al agua}
+
+El rayo de un píxel en el cuerpo del dron (FLU, cámara hacia abajo, arriba en la imagen = delante) se gira con la
+actitud completa y se corta con el plano $z=z_o$ (el agua, o la cubierta para la plataforma):
+\begin{equation}
+\mathbf d = R_z(\psi)R_y(\theta)R_x(\phi)\begin{bmatrix}-\frac{v-c_y}{f}\\[2pt] -\frac{u-c_x}{f}\\[2pt] -1\end{bmatrix},
+\quad
+\begin{bmatrix}E\\N\end{bmatrix} = \begin{bmatrix}E_d\\N_d\end{bmatrix} + \frac{z_d-z_o}{-d_z}\begin{bmatrix}d_x\\d_y\end{bmatrix}.
+\label{eq:proy}
+\end{equation}
+Si se supone el dron nivelado ($\theta=\phi=0$), el punto se desplaza a primer orden
+\begin{equation}
+\Delta x \approx h\tan\theta\,(1+\tan^2\beta),
+\label{eq:error_nivelado}
+\end{equation}
+con $\beta$ el ángulo del píxel con la vertical. Con el morro abajo, la cámara mira hacia atrás y el civil se
+sitúa por delante de donde está. La conversión a GPS usa \texttt{LocalCartesian} \cite{karney2013} con el origen en
+el barco.
+
+\subsection{Registro sin repetir}
+
+Cada observación $(E, N, c)$, con $c=1$ si hubo cara, se asocia al civil registrado más cercano a menos de
+$r = 1.5$~m (menos de la mitad de la separación mínima); si no hay ninguno, abre una pista nueva. La posición de la
+pista es la media de sus observaciones con cara. Un civil se confirma una sola vez cuando tiene $k=3$ caras en sus
+$N=5$ últimas observaciones. Si los aciertos fueran independientes con probabilidad $p$, la probabilidad de
+confirmar en una ventana sería
+\begin{equation}
+P = \sum_{i=k}^{N}\binom{N}{i}p^{i}(1-p)^{N-i}.
+\end{equation}
+
+\subsection{Control}
+
+La posición se manda con un límite de velocidad por eje proporcional a la dirección al punto de paso, de modo que
+el módulo sea el pedido. Para no pasarse de las esquinas, el límite sigue un perfil de frenado uniforme, y en la
+espiral se limita además la aceleración lateral:
+\begin{equation}
+v_h = \min\big(v_{\text{bus}},\ \sqrt{2\,a_f\,d} + 0.3\big),\qquad
+v \le \sqrt{a_{\text{lat}}\,\max(1.5, r)},
+\label{eq:frenado}
+\end{equation}
+con $d$ la distancia al punto, $r$ el radio de giro y $a_f = a_{\text{lat}} = 0.8$~m/s$^2$, por debajo del
+1~m/s$^2$ del controlador de Gazebo. Sin el perfil, frenar desde 5~m/s exige $v^2/2a = 12.5$~m.
+
+\subsection{Estrategias de búsqueda}
+
+Todas se centran en la pista GPS, cubren un cuadrado de lado $L=40$~m a 12~m de altura y comparten el despegue,
+el tránsito y la vuelta.
+
+\begin{itemize}
+\item \textbf{Zigzag}: calles separadas $p=(1-\sigma)\,w$ con solape $\sigma=0.2$ y $w = 1.131\,h$ el ancho de la
+huella; cuatro calles y 193~m a 12~m.
+\item \textbf{Espiral cuadrada} y \textbf{sector} del manual IAMSAR \cite{iamsar}: tramos $s, s, 2s, 2s,\dots$
+con $s=0.8\min(w, w_v)$, y seis pétalos triangulares de radio $L/2$.
+\item \textbf{Ascenso}: subir en vertical sobre la pista hasta 20~m.
+\item \textbf{Arquímedes ascendente}: busca con la espiral cuadrada hasta la primera pista y, desde ella, sigue una
+espiral que sube con el radio y se abre según la huella de su altura:
+\begin{equation}
+r = b(h)\,\vartheta,\qquad b(h) = \frac{(1-\sigma)\min\big(w(h), w_v(h)\big)}{2\pi},\qquad h = 12 + 8\min\Big(1,\frac{r}{16}\Big).
+\label{eq:arquimedes}
+\end{equation}
+El dron la sigue con un punto adelantado $L_a=\max(2, v)$ y se corta tras una vuelta sin pistas nuevas (mínimo
+dos). Opcionalmente, después recorre solo las calles del zigzag cuya banda está vista menos del 90~\%.
+\end{itemize}
+
+Un \textbf{mapa de cobertura} de celdas de 2~m marca una celda como vista cuando un civil entero cabría en la
+imagen: $|x_b|\le w_v/2-1.7$ y $|y_b|\le w/2-1.7$, con 1.7~m la semidiagonal de un civil. Los civiles vistos y no
+confirmados se visitan por vecino más cercano mejorado con 2-opt \cite{croes1958}, con el barco como destino.
+
+\subsection{Protocolo experimental}
+
+El trabajo se hizo por fases: reconocimiento del entorno, segmentación, caras, misión completa y robustez. Cada
+fase se probó primero sin simulador y después en vivo, con la simulación lanzada desde la web del ejercicio. Las
+tandas repiten cada configuración 2 o 3 veces. Para la robustez, los civiles se recolocaron al azar en la
+simulación en marcha (semillas 100--102), con al menos 4~m de separación, y se guardó la verdad de cada misión.
+Las proporciones se dan con el intervalo de Clopper--Pearson al 95~\% \cite{clopper1934}.
+
+% =====================================================================================================
+\section{Resultados}\label{sec:resultados}
+
+\subsection{Geometría y segmentación}
+
+El modelo de la cámara es exacto al 1--2~\%: el cociente entre el área medida de un civil y \eqref{eq:huella}
+tiene una mediana de 0.996 (p5--p95: 0.98--1.02) en 20\,126 manchas de 3 a 12~m. La Tabla~\ref{tab:segmentacion}
+resume la segmentación en vivo: ninguna detección falsa y el 100~\% de los fotogramas con un civil entero lo
+detectan, en 1.1--1.2~ms por fotograma frente a un periodo de 33~ms. La dirección de la cabeza tiene un sesgo
+constante de $+4.6^\circ$ y un máximo de $6.7^\circ$, dentro de la tolerancia de los detectores
+(\figref{fig:roi}).
+
+\begin{table}[t]
+\centering
+\caption{Segmentación en vivo (proyección con actitud)}\label{tab:segmentacion}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Vuelo & Fotogramas & Civiles enteros & Falsas & ms media \\
+\midrule
+Barrido a 12~m & 10\,497 & 1\,561 & 0 & 1.08 \\
+Bajadas 12$\to$3~m & 19\,503 & 20\,126 & 0 & 1.19 \\
+Barrido con registro & 10\,490 & 1\,565 & 0 & 1.06 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{04_orientacion_roi.png}
+\caption{Izquierda: error de la dirección de la cabeza en 23\,252 manchas. Derecha: regiones de la cabeza
+enderezadas con \eqref{eq:afin} de 5 a 20~m; la cara queda derecha y con su proporción.}
+\label{fig:roi}
+\end{figure*}
+
+\subsection{Reconocimiento facial}
+
+La Tabla~\ref{tab:detectores} compara los cinco detectores sobre las mismas 33 regiones. Ninguna cascada Haar
+encuentra una sola cara en la imagen entera, ni ampliada $\times2$, y la del ejercicio da 43 falsos positivos sobre
+el agua. En la región enderezada, YuNet encuentra 32 de 33 caras y es el único que lo hace a 20~m. Ningún detector
+disparó en los 65 controles negativos.
+
+\begin{table}[t]
+\centering
+\caption{Detectores sobre la región enderezada (33 civiles)}\label{tab:detectores}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Detector & Región & IC95 \% & Neg. & ms & Imagen entera \\
+\midrule
+YuNet & 32/33 & 84--100 & 0/65 & 1.46 & 7/33, 5 falsos \\
+Haar \texttt{alt2} & 28/33 & 68--95 & 0/65 & 3.80 & 0/33, 5 falsos \\
+Haar del ejercicio & 21/33 & 45--80 & 0/65 & 3.30 & 0/33, 43 falsos \\
+Haar \texttt{alt\_tree} & 6/33 & 7--35 & 0/65 & 3.08 & 0/33 \\
+LBP & 0/33 & 0--11 & 0/65 & 1.02 & 0/33, 1 falso \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+En vivo (\figref{fig:caras}), con 20\,130 pruebas en bajadas de 12 a 3~m y giros del dron, la cascada del
+ejercicio acierta el 100~\% hasta 8~m, el 95~\% a 10~m y el 71~\% a 12~m (62~\% en movimiento); \texttt{alt2}
+acierta el 99~\% a 12~m. Con el dron girado de 0 a 350$^\circ$ a 6~m, el acierto es del 100~\% en todos los
+ángulos. No hubo ninguna cara a más de 0.5~m de una cabeza real. La silueta por momentos de Hu \cite{hu1962}
+separa peor que el color (acepta el 97~\% de los civiles, pero también el 12~\% del resto) y no se integró.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{06_caras_altura.png}
+\caption{Acierto de los detectores según la altura: evaluación offline de cinco detectores, acierto en vivo quieto,
+en movimiento y con votación 3 de 5, y coste por región.}
+\label{fig:caras}
+\end{figure*}
+
+\subsection{Proyección: la inclinación, no un retraso}
+
+Con la proyección nivelada, el error de posición en el primer barrido crecía con la velocidad
+($\Delta E = 0.02 + 0.17\,v_E$) y se interpretó como un retraso de la imagen de unos 170~ms. Los datos lo
+descartan (\figref{fig:proyeccion}): el error sigue $1.06\,h\tan\theta$ con $r=0.98$ en cabeceo y $-0.99$ en
+alabeo, como predice \eqref{eq:error_nivelado}; en el ajuste conjunto la velocidad queda en 0.006~m por m/s; y el
+desfase registrado entre la pose y la imagen tiene una mediana de 0~ms. Con \eqref{eq:proy}, el error medio baja de
+0.17 a 0.04~m en el barrido y el máximo de 1.82 a 0.13~m en las bajadas.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{05_proyeccion_inclinacion.png}
+\caption{Izquierda: error de la proyección nivelada frente a $h\tan\theta$. Centro y derecha: distancia de cada
+detección al civil real con la proyección nivelada y con la actitud completa.}
+\label{fig:proyeccion}
+\end{figure*}
+
+\subsection{Registro y coordenadas}
+
+En las 32 misiones de las tandas se confirmaron 178 de 192 civiles con \textbf{0 duplicados}. Los 14 que faltan son
+del ascenso y de la espiral con los civiles repartidos (Sección~\ref{sec:estrategias}). El error medio de posición
+es de 0.13~m (máximo 0.23~m). La posición de cada civil se repite con 0.3--3~cm entre misiones, aunque cambien la
+estrategia y el detector: el error es un sesgo fijo por civil, debido sobre todo a la referencia aproximada de la
+cabeza, así que 0.13~m es una cota superior. Frente a la cabeza real, el GPS difiere en $\le 0.006''$, por debajo
+de la resolución de $0.01''$ del informe.
+
+La proyección con la actitud es lo que hace robusto al registro (\figref{fig:registro}): con ella, cualquier radio
+de 0.5 a 5~m da seis pistas sin duplicados; con la proyección nivelada, el radio de 1.5~m habría contado siete
+duplicados en el vuelo de bajadas.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{07_registro_sensibilidad.png}
+\caption{Pistas y civiles confirmados frente al radio de asociación, con la proyección nivelada y con la actitud,
+y retraso que añade la votación.}
+\label{fig:registro}
+\end{figure*}
+
+\subsection{Velocidad}
+
+La Tabla~\ref{tab:velocidad} resume el barrido de velocidades con el zigzag y la cascada del ejercicio. Por encima
+de 2.5~m/s, el dron llega lanzado a cada esquina y se sale de la calle hasta 3.14~m; a 5~m/s, el civil 3 queda
+siempre cortado por el borde y se pierde. Ampliar el margen de corrección lateral no cambia nada. Con el perfil de
+frenado \eqref{eq:frenado}, el desvío vuelve a 0.71~m y se encuentran los seis (\figref{fig:velocidad}). La
+velocidad media real se queda en 2.8~m/s: con calles de 40~m, la mitad del tiempo de búsqueda se va en frenar y
+acelerar.
+
+\begin{table}[t]
+\centering
+\caption{Barrido de velocidades (zigzag, una misión cada una)}\label{tab:velocidad}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Consigna & Duración & Desvío máx. & Inclinación & Civiles \\
+\midrule
+1.3~m/s (HAL Python) & 338~s$^{*}$ & -- & -- & 6 \\
+2.5~m/s & 169~s & 0.82~m & 3.0$^\circ$ & 6 \\
+4~m/s & 121~s & 1.73~m & 5.0$^\circ$ & 6 \\
+5~m/s & 130~s & 3.14~m & 6.0$^\circ$ & 5 \\
+4~m/s + frenado & 139~s & 0.73~m & 4.5$^\circ$ & 6 \\
+\textbf{5~m/s + frenado} & \textbf{120~s} & \textbf{0.71~m} & 4.9$^\circ$ & \textbf{6} \\
+\bottomrule
+\multicolumn{5}{@{}l}{\footnotesize $^{*}$ Solo el barrido, sin despegue ni aterrizaje.}
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{11_velocidad_frenado.png}
+\caption{Izquierda: desvío de la calle según la consigna. Centro: velocidad frente a la distancia al punto de paso,
+con la envolvente $\sqrt{2a_fd}+0.3$. Derecha: resultado de cada consigna.}
+\label{fig:velocidad}
+\end{figure*}
+
+\subsection{Estrategias de búsqueda}\label{sec:estrategias}
+
+La Tabla~\ref{tab:estrategias} y la \figref{fig:trayectorias} comparan las estrategias con YuNet a 5~m/s y los
+civiles en su posición original, que están agrupados en $17\times9$~m. Todas las misiones terminaron con el dron
+posado a $\le 2.4$~cm del centro del verde. La espiral de Arquímedes \eqref{eq:arquimedes} es la más rápida de las que
+encuentran a todos (91~s): desde el primer contacto, subiendo, ve al grupo entero en 1.5 vueltas, y confirma la mitad de los
+civiles por encima de 14~m, cosa que solo YuNet permite. El ascenso es aún más corto, pero desde 20~m sobre la pista
+no ve a los dos civiles más alejados. La espiral cuadrada y el sector cubren el 97--99~\%, pero recorren el doble
+que el zigzag.
+
+\begin{table}[t]
+\centering
+\caption{Estrategias (YuNet, 5~m/s, civiles del mundo)}\label{tab:estrategias}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Estrategia & 6/6 & Duración & Último & Recorrido & Cobertura \\
+\midrule
+Ascenso & 0/3 & 69~s & 36~s & 103~m & 28~\% \\
+\textbf{Arquímedes} & 3/3 & \textbf{91~s} & 58~s & 168~m & 64~\% \\
+\textbf{Zigzag} & 3/3 & 119~s & 55~s & 268~m & 93~\% \\
+Arquímedes + cob. & 2/2 & 163~s & 58~s & 352~m & 95~\% \\
+Espiral cuadrada & 3/3 & 206~s & 88~s & 549~m & 99~\% \\
+Sector & 3/3 & 212~s & 126~s & 485~m & 97~\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{08_trayectorias_estrategias.png}
+\caption{Trayectorias por estrategia, coloreadas por altura, con las celdas vistas (azul) y sin ver (rojo), el
+patrón teórico y el segundo de cada confirmación.}
+\label{fig:trayectorias}
+\end{figure*}
+
+Con los civiles recolocados al azar, la comparación cambia (Tabla~\ref{tab:movidos}, \figref{fig:movidos}). El
+zigzag sigue encontrando a los seis en las tres distribuciones y tarda lo mismo. La espiral, en cambio, se centra
+en el primer contacto, que suele estar cerca de un borde, y pierde 4, 3 y 1 civiles. Ninguno de los perdidos llegó
+a entrar en la imagen, ni siquiera cortado: estuvieron a 1.2--3 semihuellas del borde. No es un fallo de detección
+sino de cobertura. Con la cobertura completada, la espiral vuelve a 6/6, pero tarda 167--171~s, unos 50~s más que
+el zigzag.
+
+\begin{table}[t]
+\centering
+\caption{Civiles recolocados al azar (YuNet, 5~m/s)}\label{tab:movidos}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Semilla & Zigzag & Arquímedes & Arquímedes + cob. \\
+\midrule
+100 & 6/6 $\cdot$ 119~s & 2/6 $\cdot$ 95~s & 6/6 $\cdot$ 171~s \\
+101 & 6/6 $\cdot$ 119~s & 3/6 $\cdot$ 93~s & 6/6 $\cdot$ 167~s \\
+102 & 6/6 $\cdot$ 119~s & 5/6 $\cdot$ 95~s & 6/6 $\cdot$ 167~s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.78\textwidth]{10_civiles_movidos.png}
+\caption{Las mismas tres distribuciones aleatorias con el zigzag, la espiral de Arquímedes y la espiral con la
+cobertura completada. Los círculos rojos son los civiles perdidos.}
+\label{fig:movidos}
+\end{figure*}
+
+Con el zigzag, YuNet y \texttt{alt2} confirman a todos al pasar en las tres misiones (119~s). La cascada del
+ejercicio necesita bajar a 8~m sobre un civil en una de las tres (hasta 132~s). Juntando detectores y
+distribuciones, el zigzag encuentra a los seis en 12 de 12 misiones (IC95~\%: 74--100~\%). La
+\figref{fig:decision} resume el compromiso entre tiempo y civiles encontrados de todas las configuraciones.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{14_decision.png}
+\caption{Duración media de la misión frente a civiles encontrados para cada configuración.}
+\label{fig:decision}
+\end{figure}
+
+% =====================================================================================================
+\section{Discusión}\label{sec:discusion}
+
+\subsection{Frente a las hipótesis}
+
+\textbf{H1 se acepta.} El color separa civiles, agua y barco sin falsos positivos en 23\,252 manchas. Funciona
+porque el agua del simulador es muy estable (H~$102\pm5$); en agua real, con reflejos y espuma, haría falta una
+máscara adaptativa.
+
+\textbf{H2 se acepta.} Sobre la imagen entera ninguna cascada encuentra una cara; sobre la región enderezada, la
+del ejercicio llega al 64~\% y YuNet al 97~\%, sin disparar en ningún control negativo. El paso decisivo es la
+corrección anisótropa: sin ella, la cascada no encontraba la cara ni con la región ampliada. La submatriz no
+ahorra tanto tiempo (la imagen es pequeña) como errores: fija la escala, la orientación y el contexto.
+
+\textbf{H3 se rechaza.} Suponer el dron nivelado da errores de hasta 1.82~m que siguen $h\tan\theta$. El error se
+confundió primero con un retraso porque el dron se inclina para avanzar y la inclinación crece con la velocidad.
+La lección es medir el desfase en lugar de suponerlo: estaba registrado y valía 0~ms.
+
+\textbf{H4 se rechaza tal como estaba planteada y se acepta con el perfil de frenado.} Ir más rápido sin frenar
+saca al dron de la calle y pierde civiles; con \eqref{eq:frenado}, a 5~m/s se encuentran los seis en 120~s, menos
+de la mitad que con la interfaz de Python.
+
+\textbf{H5 se acepta solo en parte.} La espiral es un 24~\% más rápida que el zigzag con los civiles agrupados,
+que es el caso del ejercicio, pero pierde civiles cuando están repartidos. Asegurar la cobertura la hace fiable,
+pero más lenta que el zigzag. Su ventaja depende de una suposición sobre la distribución de los civiles.
+
+\subsection{Limitaciones}
+
+El simulador es casi determinista: repetir una configuración da los mismos tiempos con $\pm0.2$~s, así que las
+tandas miden sobre todo cuántas distribuciones de civiles se probaron (tres). Con 3/3, el intervalo al 95~\% va
+del 29 al 100~\%; solo el zigzag, con 12/12, tiene un intervalo útil. Con solape 0.2 quedan franjas de unos 0.7~m
+entre calles donde un civil solo se ve cortado: hace falta $\sigma\ge0.25$ para garantizar que cabe entero en
+alguna. Ningún civil cayó ahí, pero está sin probar. Tampoco se han probado civiles fuera de la zona de búsqueda
+ni otra pista GPS.
+
+% =====================================================================================================
+\section{Conclusiones}\label{sec:conclusiones}
+
+Eliminar el agua por color reduce la imagen a unas pocas submatrices sobre las que todo es más fácil: se conoce la
+escala, la orientación y dónde está la cabeza. Con la cabeza enderezada y devuelta a su proporción, un detector
+facial clásico pasa de no encontrar ninguna cara a encontrar dos de cada tres, y YuNet casi todas, sin falsos
+positivos. Proyectar con la actitud completa baja el error a centímetros y hace que el registro no duplique a
+nadie.
+
+En la misión, la velocidad útil la limita la dinámica del dron más que la percepción: con un perfil de frenado, el
+zigzag a 5~m/s encuentra a los seis civiles en todas las misiones probadas, en 119~s. La espiral de Arquímedes
+ascendente es la mejor opción cuando los civiles están agrupados, y el mapa de cobertura la vuelve segura a costa de
+tiempo.
+
+La configuración recomendada es zigzag con YuNet a 5~m/s y perfil de frenado. Como trabajo futuro quedan el solape
+de 0.25, más distribuciones de civiles para estimar la fiabilidad con un intervalo útil, una espiral que cubra el
+cuadrado entero desde la pista, y llevar el sistema a condiciones visuales menos ideales.
+
+% =====================================================================================================
+\begin{thebibliography}{99}
+
+\bibitem{erdos2013}
+D.~Erdos, A.~Erdos, and S.~E. Watkins, ``An experimental UAV system for search and rescue challenge,''
+\emph{IEEE Aerospace and Electronic Systems Magazine}, vol.~28, no.~5, pp.~32--37, 2013.
+
+\bibitem{lygouras2019}
+E.~Lygouras, N.~Santavas, A.~Taitzoglou, K.~Tarchanidis, A.~Mitropoulos, and A.~Gasteratos, ``Unsupervised
+human detection with an embedded vision system on a fully autonomous UAV for search and rescue operations,''
+\emph{Sensors}, vol.~19, no.~16, p.~3542, 2019.
+
+\bibitem{canas2020}
+J.~M. Cañas, E.~Perdices, L.~García-Pérez, and J.~Fernández-Conde, ``A ROS-based open tool for intelligent
+robotics education,'' \emph{Applied Sciences}, vol.~10, no.~21, p.~7419, 2020.
+
+\bibitem{rescuepeople}
+JdeRobot, ``Robotics Academy: Rescue People exercise,''
+\url{https://jderobot.github.io/RoboticsAcademy/exercises/Drones/rescue_people}, accedido: nov. 2026.
+
+\bibitem{koenig2004}
+N.~Koenig and A.~Howard, ``Design and use paradigms for Gazebo, an open-source multi-robot simulator,'' in
+\emph{Proc. IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)}, vol.~3, 2004,
+pp.~2149--2154.
+
+\bibitem{macenski2022}
+S.~Macenski, T.~Foote, B.~Gerkey, C.~Lalancette, and W.~Woodall, ``Robot Operating System 2: Design,
+architecture, and uses in the wild,'' \emph{Science Robotics}, vol.~7, no.~66, p.~eabm6074, 2022.
+
+\bibitem{aerostack2}
+M.~Fernandez-Cortizas, M.~Molina, P.~Arias-Perez, R.~Perez-Segui, D.~Perez-Saura, and P.~Campoy, ``Aerostack2:
+A software framework for developing multi-robot aerial systems,'' \emph{arXiv preprint arXiv:2303.18237}, 2023.
+
+\bibitem{viola2001}
+P.~Viola and M.~Jones, ``Rapid object detection using a boosted cascade of simple features,'' in \emph{Proc. IEEE
+Conference on Computer Vision and Pattern Recognition (CVPR)}, vol.~1, 2001, pp.~I-511--I-518.
+
+\bibitem{lienhart2002}
+R.~Lienhart and J.~Maydt, ``An extended set of Haar-like features for rapid object detection,'' in \emph{Proc.
+IEEE International Conference on Image Processing (ICIP)}, vol.~1, 2002, pp.~I-900--I-903.
+
+\bibitem{ojala2002}
+T.~Ojala, M.~Pietikäinen, and T.~Mäenpää, ``Multiresolution gray-scale and rotation invariant texture
+classification with local binary patterns,'' \emph{IEEE Transactions on Pattern Analysis and Machine
+Intelligence}, vol.~24, no.~7, pp.~971--987, 2002.
+
+\bibitem{yunet2023}
+W.~Wu, H.~Peng, and S.~Yu, ``YuNet: A tiny millisecond-level face detector,'' \emph{Machine Intelligence
+Research}, vol.~20, no.~5, pp.~656--665, 2023.
+
+\bibitem{opencv}
+G.~Bradski, ``The OpenCV library,'' \emph{Dr. Dobb's Journal of Software Tools}, 2000.
+
+\bibitem{smith1978}
+A.~R. Smith, ``Color gamut transform pairs,'' \emph{Computer Graphics (Proc. SIGGRAPH)}, vol.~12, no.~3,
+pp.~12--19, 1978.
+
+\bibitem{wu2009}
+K.~Wu, E.~Otoo, and K.~Suzuki, ``Optimizing two-pass connected-component labeling algorithms,'' \emph{Pattern
+Analysis and Applications}, vol.~12, no.~2, pp.~117--135, 2009.
+
+\bibitem{hu1962}
+M.-K. Hu, ``Visual pattern recognition by moment invariants,'' \emph{IRE Transactions on Information Theory},
+vol.~8, no.~2, pp.~179--187, 1962.
+
+\bibitem{hartley2004}
+R.~Hartley and A.~Zisserman, \emph{Multiple View Geometry in Computer Vision}, 2nd~ed. Cambridge, UK: Cambridge
+University Press, 2004.
+
+\bibitem{mahony2012}
+R.~Mahony, V.~Kumar, and P.~Corke, ``Multirotor aerial vehicles: Modeling, estimation, and control of
+quadrotor,'' \emph{IEEE Robotics \& Automation Magazine}, vol.~19, no.~3, pp.~20--32, 2012.
+
+\bibitem{karney2013}
+C.~F.~F. Karney, ``Algorithms for geodesics,'' \emph{Journal of Geodesy}, vol.~87, no.~1, pp.~43--55, 2013.
+
+\bibitem{choset2001}
+H.~Choset, ``Coverage for robotics -- A survey of recent results,'' \emph{Annals of Mathematics and Artificial
+Intelligence}, vol.~31, pp.~113--126, 2001.
+
+\bibitem{galceran2013}
+E.~Galceran and M.~Carreras, ``A survey on coverage path planning for robotics,'' \emph{Robotics and Autonomous
+Systems}, vol.~61, no.~12, pp.~1258--1276, 2013.
+
+\bibitem{cabreira2019}
+T.~M. Cabreira, L.~B. Brisolara, and P.~R. Ferreira~Jr., ``Survey on coverage path planning with unmanned aerial
+vehicles,'' \emph{Drones}, vol.~3, no.~1, p.~4, 2019.
+
+\bibitem{iamsar}
+International Maritime Organization and International Civil Aviation Organization, \emph{IAMSAR Manual:
+International Aeronautical and Maritime Search and Rescue Manual, Volume II: Mission Co-ordination}. London,
+UK: IMO, 2022.
+
+\bibitem{croes1958}
+G.~A. Croes, ``A method for solving traveling-salesman problems,'' \emph{Operations Research}, vol.~6, no.~6,
+pp.~791--812, 1958.
+
+\bibitem{clopper1934}
+C.~J. Clopper and E.~S. Pearson, ``The use of confidence or fiducial limits illustrated in the case of the
+binomial,'' \emph{Biometrika}, vol.~26, no.~4, pp.~404--413, 1934.
+
+\end{thebibliography}
+
+\end{document}
