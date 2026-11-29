@@ -34,7 +34,7 @@ case "${1:-}" in
   caras)
     shift
     H=/usr/share/opencv4/haarcascades; L=/usr/share/opencv4/lbpcascades
-    CASC="/resources/exercises/rescue_people/haarcascade_frontalface_default.xml,$H/haarcascade_frontalface_alt2.xml,$H/haarcascade_frontalface_alt_tree.xml,$L/lbpcascade_frontalface_improved.xml"
+    CASC="/resources/exercises/rescue_people/haarcascade_frontalface_default.xml,$H/haarcascade_frontalface_alt2.xml,$H/haarcascade_frontalface_alt_tree.xml,$L/lbpcascade_frontalface_improved.xml,$R/datos/modelos/face_detection_yunet_2022mar.onnx"
     DIRS=("$R/datos/capturas" "$R/datos/capturas_barrido12")
     for d in "$@"; do
       b=$(basename "$d"); docker exec $C rm -rf "$R/extra/$b"; docker exec $C mkdir -p $R/extra

@@ -165,6 +165,20 @@ void Segmentador::clasificar(Mancha & m, double altura_m) const
   m.clase = Clase::Civil;
 }
 
+cv::Mat dibujar_mascara(const ResultadoSegmentacion & r)
+{
+  cv::Mat out(r.mascara_objetos.size(), CV_8UC3, cv::Scalar(60, 30, 0));
+  out.setTo(cv::Scalar(90, 90, 90), r.mascara_objetos);
+  for (const auto & m : r.manchas) {
+    const cv::Scalar c = m.clase == Clase::Civil ? cv::Scalar(0, 0, 255) :
+      m.clase == Clase::Plataforma ? cv::Scalar(0, 255, 255) : cv::Scalar(160, 160, 160);
+    cv::Mat sub = out(m.caja);
+    sub.setTo(c, r.mascara_objetos(m.caja));
+    cv::rectangle(out, m.roi, c, 1);
+  }
+  return out;
+}
+
 cv::Mat dibujar_segmentacion(const cv::Mat & bgr, const ResultadoSegmentacion & r, const std::string & texto)
 {
   cv::Mat out = bgr.clone();

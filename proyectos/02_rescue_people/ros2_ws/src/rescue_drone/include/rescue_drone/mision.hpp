@@ -22,6 +22,15 @@ const char * nombre_estado(Estado e);
 
 struct ParamsMision
 {
+  // Estrategia de búsqueda (PLAN §10): zigzag | espiral_cuadrada | sector | ascenso | arquimedes
+  std::string estrategia = "zigzag";
+  double h_max = 20.0;            // ascenso y Arquímedes: altura final
+  double r_espiral = 16.0;        // Arquímedes: radio máximo de la espiral
+  int vueltas_min = 2;            // Arquímedes: vueltas mínimas antes de poder cortar
+  double espera_final = 3.0;      // s quieto al final del patrón (ascenso: mirar desde arriba)
+  double a_lateral = 0.8;         // m/s²: límite de curvatura al seguir la espiral (v ≤ √(a·r))
+  bool completar_cobertura = true;  // Arquímedes: tras la espiral, zigzag solo por las calles sin ver
+  double umbral_calle = 0.9;      // una calle con menos de este fracción vista se recorre
   // Zona de búsqueda: centrada en la pista GPS del enunciado (E 40.6, N −29.9 respecto al barco).
   double pista_e = 40.6;
   double pista_n = -29.9;
@@ -76,6 +85,9 @@ public:
 
   Estado estado() const {return estado_;}
   const std::vector<PuntoPaso> & patron() const {return patron_;}
+  bool espiral_iniciada() const {return espiral_;}
+  double cobertura() const {return mapa_.fraccion();}
+  bool completando() const {return completando_;}
   size_t punto_actual() const {return wp_;}
   double t_estado(double t) const {return t - t_entrada_;}
   const PoseDron & casa() const {return casa_;}
@@ -97,6 +109,16 @@ private:
   size_t pendiente_ = 0;
   PuntoEN objetivo_barco_;
   int n_plataforma_ = 0;
+  bool espiral_ = false;          // Arquímedes: la espiral ha empezado (tras el primer contacto)
+  bool suave_ = false;            // seguir el patrón con punto adelantado (sin frenar en cada punto)
+  PuntoEN centro_espiral_;
+  int vuelta_actual_ = 0;
+  size_t pistas_inicio_vuelta_ = 0;
+  double t_fin_patron_ = -1.0;
+  MapaCobertura mapa_;
+  bool completando_ = false;
+  void generar_patron(const PoseDron & p);
+  Comando seguir_suave(const EntradaMision & in);
   double z_regreso_ = -1.0;
 };
 

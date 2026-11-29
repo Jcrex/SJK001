@@ -186,7 +186,7 @@ Lo que no depende de ROS va en una biblioteca aparte, para **probarlo sin simula
 | **2. Caras** ✔ *(2026-11-29)* | Enderezado, corrección ×0.71 y Haar en la ROI. Comparar con la imagen entera y con los planes B (LBP, DNN). Altura máxima a la que se confirma la cara. | En vivo (20 130 pruebas): Haar `default` 100 % a 3–8 m y 94 % a 10 m; `alt2` ≥ 99 % de 3 a 12 m. 0 falsos en las ROIs negativas. Proyección con actitud: 0.04 m. Registro: 6/6 confirmados sin duplicados (§12). |
 | **3. Geometría y registro** ✔ *(con la Fase 2)* | Píxel → ENU → GPS con la corrección de inclinación. Registro sin repetir. Validar sobre la plataforma y sobre los civiles. | Error de posición < 0.5 m. Cero duplicados al pasar dos veces. |
 | **4. Misión completa** ✔ *(2026-11-29, zigzag)* | Máquina de estados, patrón de búsqueda, servo visual, regreso y aterrizaje en la plataforma verde. | 6 de 6 civiles, error medio, tiempo de misión, aterrizaje a < 0.3 m del centro. |
-| **5. Robustez** | Mover los civiles (copia del `.world` con posiciones aleatorias) y cambiar la pista GPS y la altura. Repetir *N* misiones. | Fiabilidad sobre *N* misiones (como las tandas del proyecto 1). |
+| **5. Robustez** ✔ *(2026-11-29, 31 misiones)* | Mover los civiles (copia del `.world` con posiciones aleatorias) y cambiar la pista GPS y la altura. Repetir *N* misiones. | Fiabilidad sobre *N* misiones (como las tandas del proyecto 1). |
 | **6. Cierre** | Ajuste de parámetros con barridos, documentación y vídeo. Versión en un solo fichero para la web si la entrega lo pide. | README con resultados, ESTUDIO con figuras. |
 
 ---
@@ -413,3 +413,78 @@ Lo único que no se ha hecho es la identidad por descriptores (§11), porque con
 - La velocidad media buscando se queda en ~2.8 m/s, porque cada calle de 40 m empieza y acaba frenando. Para ganar más hacen falta menos esquinas (calles más largas o espirales, §10), no más velocidad.
 - Las aproximaciones que aparecen a 2.5–4 m/s se deben a la cascada del ejercicio a 12 m (63–71 % por fotograma en movimiento). Con `alt2` (98–99 %), o con un registro más tolerante, la confirmación al pasar sería casi segura.
 - Cada configuración se ha probado **una vez**. Antes de fijar nada definitivo conviene repetir *N* misiones por configuración (Fase 5, como las tandas del proyecto 1).
+
+---
+
+## 14. Métodos de reconocimiento alternativos (§11 hecho)
+
+Evaluados con `tools/compilar.sh caras`: las mismas ROIs enderezadas, con controles negativos (piernas y agua) y la imagen entera como referencia. Son 35 civiles de las capturas de la Fase 0 y del barrido a 12 m.
+
+| Detector | ROI 5–12 m | ROI 15 m | ROI 20 m | Negativos | ms/ROI | Imagen entera |
+|---|---|---|---|---|---|---|
+| **YuNet** (`cv::FaceDetectorYN`, OpenCV Zoo **2022mar**) | **100 %** | 67 % | **4/4** | 0/77 | **1.46** | 6/33 caras, 3 falsos |
+| Haar `alt2` | 100 % | 67 % | 0/4 | 0/77 | 3.80 | 0/33, 5 falsos |
+| Haar `default` (ejercicio) | 59–100 % | 67 % | 2/4 | 0/77 | 3.30 | 0/33, **40 falsos** |
+| Haar `alt_tree` | 0–50 % | 33 % | 0/4 | 0/77 | 3.08 | 0/33 |
+| LBP `frontalface_improved` | 0 % | 0 % | 0/4 | 0/77 | 1.02 | 0/33 |
+
+- **YuNet funciona con OpenCV 4.5** solo con el modelo `2022mar`, sacado del historial de `opencv_zoo` (commit `c97242c`, sha256 `50ef07f7…`).
+  - El `2023mar` carga pero falla al ejecutarse, porque necesita OpenCV ≥ 4.8.
+  - La entrada tiene que ser **múltiplo de 32**: la ROI se rellena por la derecha y por abajo.
+  - Está en `datos/modelos/`, y la misión lo usa con `-p cascada:=yunet`.
+- YuNet es **2.3 veces más rápido** que Haar por ROI y el único que confirma a 20 m. Además encuentra algunas caras en la imagen entera sin enderezar, aunque la ROI sigue siendo mucho mejor.
+- **Forma de la silueta (momentos de Hu, `matchShapes` con la silueta de la textura):**
+  - con un umbral de 0.3 acepta el 97 % de los civiles, pero también el 12 % de las otras manchas (barco, trozos de borde);
+  - **separa peor que el color**, que ya da 0 falsos positivos, así que no se integra.
+- **No hechos, y por qué:**
+  - **Superresolución:** YuNet ya confirma a 20 m.
+  - **Identidad (SFace/LBPH/ORB):** en ninguna misión ha habido duplicados por posición.
+  - **Seguimiento KCF/CSRT:** la votación de 3 de 5 en el registro cumple esa función.
+
+---
+
+## 15. Resultados · estrategias de búsqueda y Fase 5 (31 misiones en vivo)
+
+**Código:**
+
+| Fichero | Qué hace |
+|---|---|
+| `patron.hpp` | `espiral_cuadrada`, `sector` (6 pétalos), `ascenso`, `arquimedes` (r = b(h)·θ, subiendo de 12 a 20 m, con el paso de cada vuelta adaptado a la huella de su altura), `mejorar_2opt`, `MapaCobertura` (celdas de 2 m vistas con un civil entero) y `zigzag_pendiente` (solo las calles sin ver). |
+| `mision.cpp` | Parámetro `estrategia`. Arquímedes: espiral cuadrada hasta la **primera pista**; desde ahí, la espiral ascendente centrada en ella, seguida con **punto adelantado** y con la velocidad limitada por la curvatura (v ≤ √(a·r)). Se corta tras una vuelta sin pistas nuevas (mínimo 2) y, si queda zona sin ver, recorre las calles pendientes (`completar_cobertura`). Visita a las pistas sin confirmar: vecino más cercano + 2-opt, con el barco como destino. |
+| `mision_node.cpp` | Parámetros `estrategia`, `cascada:=default|alt2|yunet`, `h_max`, `r_espiral`, `completar_cobertura`. Publica también la máscara en `/webgui/image_debug_left`. **Abandona la misión si el reloj de la simulación vuelve atrás** (la web la ha relanzado). |
+| `tools/tanda.sh`, `tools/mover_civiles.py`, `tools/resumen_tandas.py` | N misiones por configuración. Los civiles se recolocan al azar **en la simulación en marcha** (`/world/default/set_pose`, sin relanzar nada); la verdad de cada misión se guarda en `logs/*_mundo.json` y al final se devuelven al `.world`. |
+
+![Estrategias y detectores](img/fase5_estrategias.png)
+
+| Configuración (YuNet salvo indicación) | Misiones 6/6 | Civiles | Duración | Último confirmado | Error medio / máx | Cobertura |
+|---|---|---|---|---|---|---|
+| Ascenso en la pista | **0/3** | 4.0 | 69 s | 36 s | 0.10 / 0.17 m | — |
+| **Arquímedes** (civiles del `.world`) | 3/3 | 6.0 | **91 s** | 58 s | 0.13 / 0.22 m | — |
+| Arquímedes, civiles movidos | **0/3** | 3.3 | 94 s | — | 0.10 / 0.20 m | — |
+| **Zigzag** | 3/3 | 6.0 | **119 s** | 55 s | 0.13 / 0.20 m | — |
+| **Zigzag, civiles movidos** | **3/3** | 6.0 | 119 s | 79 s | 0.12 / 0.20 m | — |
+| Zigzag + `alt2` | 3/3 | 6.0 | 119 s | 55 s | 0.15 / 0.23 m | — |
+| Zigzag + `default` (ejercicio) | 3/3 | 6.0 | 124 s | 71 s | 0.14 / 0.23 m | — |
+| Arquímedes + cobertura | 2/2 | 6.0 | 163 s | 58 s | 0.13 / 0.21 m | 95 % |
+| Arquímedes + cobertura, civiles movidos | **3/3** | 6.0 | 168 s | 122 s | 0.12 / 0.20 m | 95 % |
+| Espiral cuadrada | 3/3 | 6.0 | 206 s | 88 s | 0.13 / 0.21 m | — |
+| Sector | 3/3 | 6.0 | 212 s | 126 s | 0.13 / 0.21 m | — |
+
+En todas las misiones: **0 civiles duplicados**, aterrizaje a ≤ 0.02 m del centro del verde, y cada misión despega del barco y vuelve a él.
+
+**Conclusiones:**
+
+1. **La espiral de Arquímedes ascendente es la más rápida (91 s) cuando los civiles están agrupados**, como en el `.world`, donde el grupo ocupa 17 × 9 m. Desde el primer contacto, subiendo, se ven todos en menos de dos vueltas.
+2. **Con los civiles repartidos por todo el cuadrado, Arquímedes pierde civiles (2, 3 y 5 de 6)**: la espiral alrededor del primero no llega a los que están lejos, y ni se ven. Con `completar_cobertura` (calles sin ver al acabar la espiral) vuelve a ser **6/6 siempre**, pero tarda 163–168 s, más que el zigzag.
+3. **El zigzag es la estrategia más robusta**: 6/6 en las 12 misiones, con los civiles en su sitio o movidos, a cualquier cascada, en 119 s. **Es la recomendada** cuando la distribución de los civiles no se conoce.
+4. El ascenso es el más corto, pero a 20 m sobre la pista la huella no llega a los civiles lejanos de ella. La espiral cuadrada y el sector cubren bien, pero recorren 2–3 veces más camino.
+5. **Detector:** con el zigzag, YuNet y `alt2` confirman al pasar en las 6 misiones (0 s de aproximación). La cascada del ejercicio necesita a veces bajar a 8 m (+3 s de media, hasta 132 s). **YuNet es la opción recomendada** (`-p cascada:=yunet`): es la más rápida por ROI y la única que confirma a 20 m. Por defecto se mantiene la del ejercicio.
+6. Con 2–3 misiones por configuración, las diferencias de 0–5 s no son significativas. Las de 30 s o más, y los civiles perdidos, sí.
+
+**Incidencias de la simulación de la web:** se cerró dos veces durante las tandas. El nodo de la misión anterior seguía vivo y podía mandar órdenes al dron de la simulación nueva. Ahora `vuelo.sh` limpia al salir, y `mision_node` se cierra solo si el reloj de la simulación vuelve atrás.
+
+**Pendiente, si se quiere seguir:**
+
+- una espiral que cubra el cuadrado entero (centrada en la pista y con más radio) en lugar de completar con calles;
+- más misiones por configuración para afinar las diferencias pequeñas;
+- la versión en un solo fichero para el editor de Unibotics (Fase 6).

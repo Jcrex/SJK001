@@ -220,22 +220,8 @@ private:
           cv::FONT_HERSHEY_SIMPLEX, 0.45, {0, 255, 0}, 1, cv::LINE_AA);
       }
       pub_der_->publish(*cv_bridge::CvImage(msg->header, "bgr8", anotada).toImageMsg());
-      pub_izq_->publish(*cv_bridge::CvImage(msg->header, "bgr8", mascara_coloreada(r)).toImageMsg());
+      pub_izq_->publish(*cv_bridge::CvImage(msg->header, "bgr8", rescue::dibujar_mascara(r)).toImageMsg());
     }
-  }
-
-  static cv::Mat mascara_coloreada(const rescue::ResultadoSegmentacion & r)
-  {
-    cv::Mat out(r.mascara_objetos.size(), CV_8UC3, cv::Scalar(60, 30, 0));  // agua: azul oscuro
-    out.setTo(cv::Scalar(90, 90, 90), r.mascara_objetos);                  // no agua sin clasificar
-    for (const auto & m : r.manchas) {
-      const cv::Scalar c = m.clase == rescue::Clase::Civil ? cv::Scalar(0, 0, 255) :
-        m.clase == rescue::Clase::Plataforma ? cv::Scalar(0, 255, 255) : cv::Scalar(160, 160, 160);
-      cv::Mat sub = out(m.caja);
-      sub.setTo(c, r.mascara_objetos(m.caja));
-      cv::rectangle(out, m.roi, c, 1);
-    }
-    return out;
   }
 
   std::unique_ptr<rescue::Segmentador> seg_;

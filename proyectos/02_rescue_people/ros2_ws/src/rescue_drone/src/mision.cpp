@@ -80,13 +80,18 @@ Comando Mision::paso(const EntradaMision & in)
     cambiar(Estado::Regreso, in.t);
   }
 
+  // Cobertura: lo que la cámara ha visto del cuadrado de búsqueda (métrica y, en Arquímedes, guía).
+  if (estado_ == Estado::Transito || estado_ == Estado::Busqueda || estado_ == Estado::Aproximacion) {
+    mapa_.marcar(p.e, p.n, p.z, p.yaw);
+  }
+
   switch (estado_) {
     case Estado::Espera:
       if (t_espera_ < 0) {t_espera_ = in.t;}
       if (in.t - t_espera_ > 1.0) {  // 1 s de pose estable
         casa_ = p;
         t_inicio_ = in.t;
-        patron_ = zigzag(p_.pista_e, p_.pista_n, p_.lado, p_.h_busqueda, p_.solape);
+        generar_patron(p);
         wp_ = 0;
         cambiar(Estado::Despegue, in.t);
         c.evento = Comando::Evento::Despegar;
@@ -108,7 +113,42 @@ Comando Mision::paso(const EntradaMision & in)
       }
 
     case Estado::Busqueda: {
-        if (wp_ >= patron_.size()) {
+        // Arquímedes: al primer contacto (cualquier pista, con o sin cara) empieza la espiral ascendente.
+        if (p_.estrategia == "arquimedes" && !espiral_ && !in.registro->civiles().empty()) {
+          const auto & c0 = in.registro->civiles().front();
+          centro_espiral_ = {c0.e, c0.n};
+          patron_ = arquimedes(c0.e, c0.n, p.z, p_.h_max, p_.r_espiral, p_.solape);
+          wp_ = 0;
+          espiral_ = true;
+          suave_ = true;
+          t_fin_patron_ = -1.0;
+          vuelta_actual_ = 0;
+          pistas_inicio_vuelta_ = in.registro->civiles().size();
+        }
+        if (wp_ + 1 >= patron_.size() && t_fin_patron_ < 0 &&
+          llegado(p, patron_.back().e, patron_.back().n, patron_.back().z, p_.tol_punto))
+        {
+          t_fin_patron_ = in.t;
+        }
+        const bool espera_hecha = t_fin_patron_ >= 0 &&
+          (p_.estrategia != "ascenso" || in.t - t_fin_patron_ > p_.espera_final);
+        // Arquímedes con los civiles repartidos: la espiral alrededor del primer contacto no ve todo el
+        // cuadrado. Al acabarla se recorren solo las calles del zigzag que quedan sin ver.
+        if ((wp_ >= patron_.size() || espera_hecha) && p_.estrategia == "arquimedes" && espiral_ &&
+          !completando_ && p_.completar_cobertura)
+        {
+          completando_ = true;
+          auto resto = zigzag_pendiente(mapa_, p_.pista_e, p_.pista_n, p_.lado, p_.h_busqueda, p_.solape,
+              p_.umbral_calle);
+          if (!resto.empty()) {
+            patron_ = resto;
+            wp_ = 0;
+            suave_ = false;
+            t_fin_patron_ = -1.0;
+            return limitar(ir(patron_[0].e, patron_[0].n, patron_[0].z, p_.v_busqueda), p_.v_busqueda);
+          }
+        }
+        if (wp_ >= patron_.size() || espera_hecha) {
           // Pistas vistas pero sin confirmar: merece la pena bajar sobre ellas.
           pendientes_.clear();
           std::vector<PuntoEN> pos;
@@ -119,13 +159,16 @@ Comando Mision::paso(const EntradaMision & in)
               pistas.push_back(civ.pista);
             }
           }
-          for (size_t i : orden_vecino(p.e, p.n, pos)) {pendientes_.push_back(pistas[i]);}
+          // Vecino más cercano mejorado con 2-opt, con el barco como destino final.
+          const auto orden = mejorar_2opt(p.e, p.n, pos, orden_vecino(p.e, p.n, pos), casa_.e, casa_.n);
+          for (size_t i : orden) {pendientes_.push_back(pistas[i]);}
           pendiente_ = 0;
           cambiar(pendientes_.empty() ? Estado::Regreso : Estado::Aproximacion, in.t);
           return paso(in);
         }
-        const auto & w = patron_[wp_];
-        if (llegado(p, w.e, w.n, w.z, p_.tol_punto)) {++wp_;}
+        if (suave_) {return seguir_suave(in);}
+        const auto & w = patron_[std::min(wp_, patron_.size() - 1)];
+        if (llegado(p, w.e, w.n, w.z, p_.tol_punto) && wp_ + 1 < patron_.size()) {++wp_;}
         return limitar(ir(w.e, w.n, w.z, p_.v_busqueda), p_.v_busqueda);
       }
 
@@ -206,11 +249,66 @@ Comando Mision::paso(const EntradaMision & in)
   return c;
 }
 
+void Mision::generar_patron(const PoseDron & p)
+{
+  (void)p;
+  const double ce = p_.pista_e, cn = p_.pista_n, h = p_.h_busqueda;
+  espiral_ = false;
+  suave_ = false;
+  completando_ = false;
+  t_fin_patron_ = -1.0;
+  mapa_ = MapaCobertura(ce, cn, p_.lado);
+  if (p_.estrategia == "espiral_cuadrada" || p_.estrategia == "arquimedes") {
+    // Arquímedes busca el primer contacto con la espiral cuadrada desde la pista.
+    patron_ = espiral_cuadrada(ce, cn, p_.lado, h, p_.solape);
+  } else if (p_.estrategia == "sector") {
+    patron_ = sector(ce, cn, p_.lado / 2, h);
+  } else if (p_.estrategia == "ascenso") {
+    patron_ = ascenso(ce, cn, h, p_.h_max);
+  } else {
+    patron_ = zigzag(ce, cn, p_.lado, h, p_.solape);
+  }
+}
+
+Comando Mision::seguir_suave(const EntradaMision & in)
+{
+  // Punto adelantado: avanzar por el patrón mientras el punto esté a menos de L. Con kp = 1 en el control
+  // de posición, la velocidad que sale es ~L, así que L = v deja ir a la velocidad pedida.
+  const PoseDron & p = in.pose;
+  const double r = std::hypot(p.e - centro_espiral_.e, p.n - centro_espiral_.n);
+  const double v = std::min(p_.v_busqueda, std::sqrt(p_.a_lateral * std::max(1.5, r)));  // límite de curvatura
+  const double L = std::max(2.0, v);
+  while (wp_ + 1 < patron_.size() &&
+    std::hypot(patron_[wp_].e - p.e, patron_[wp_].n - p.n) < L)
+  {
+    ++wp_;
+    // Fin de vuelta: si en la vuelta que acaba no ha aparecido ninguna pista nueva, la espiral se corta.
+    if (patron_[wp_].vuelta > vuelta_actual_) {
+      const size_t pistas = in.registro->civiles().size();
+      if (patron_[wp_].vuelta >= p_.vueltas_min && pistas == pistas_inicio_vuelta_) {
+        wp_ = patron_.size();
+        t_fin_patron_ = in.t;
+        return paso(in);
+      }
+      vuelta_actual_ = patron_[wp_].vuelta;
+      pistas_inicio_vuelta_ = pistas;
+    }
+  }
+  const auto & w = patron_[wp_];
+  Comando c = ir(w.e, w.n, w.z, v);
+  const double de = w.e - p.e, dn = w.n - p.n, d = std::max(1e-3, std::hypot(de, dn));
+  c.vlim_e = std::max(0.5, v * std::abs(de) / d);
+  c.vlim_n = std::max(0.5, v * std::abs(dn) / d);
+  if (wp_ + 1 >= patron_.size() && std::hypot(de, dn) < p_.tol_punto) {wp_ = patron_.size();}
+  return c;
+}
+
 std::string Mision::resumen() const
 {
   char b[96];
   if (estado_ == Estado::Busqueda) {
-    std::snprintf(b, sizeof(b), "%s %zu/%zu", nombre_estado(estado_), wp_, patron_.size());
+    std::snprintf(b, sizeof(b), "%s %s%s %zu/%zu cob %.0f%%", nombre_estado(estado_), p_.estrategia.c_str(),
+      completando_ ? "(completar)" : espiral_ ? "(espiral)" : "", wp_, patron_.size(), 100 * mapa_.fraccion());
   } else if (estado_ == Estado::Aproximacion) {
     std::snprintf(b, sizeof(b), "%s %zu/%zu", nombre_estado(estado_), pendiente_ + 1, pendientes_.size());
   } else {

@@ -39,6 +39,8 @@ def analizar(pref, logs, cab, verde):
     desvio = np.abs(bp.n - bp.ref_n)[tramo_e]
     r = {
         "mision": pref,
+        "estrategia": params.get("estrategia", "zigzag"),
+        "cascada": params.get("cascada_registro", "").split("/")[-1].replace("haarcascade_frontalface_", "").replace(".xml", ""),
         "v_busqueda": float(params.get("v_busqueda", "nan")),
         "duracion_s": tf - t0,
         "busqueda_s": bus.dt.sum(),
@@ -50,6 +52,7 @@ def analizar(pref, logs, cab, verde):
         "confirmados": len(civ),
         "aproximacion_s": m[m.estado == "APROXIMACION"].dt.sum(),
         "terminada": bool((m.estado == "FIN").any()),
+        "cobertura": m.cobertura.max() if "cobertura" in m else np.nan,
     }
     if len(civ):
         d = np.linalg.norm(civ[["e", "n"]].values[:, None] - cab[None], axis=2)
@@ -67,6 +70,7 @@ def analizar(pref, logs, cab, verde):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("prefijos", nargs="*")
+    ap.add_argument("--csv", help="guardar la tabla en CSV")
     a = ap.parse_args()
     logs = RAIZ / "logs"
     prefs = a.prefijos or sorted(p.name[:-len("_mision.csv")] for p in logs.glob("*_mision.csv"))
@@ -75,7 +79,13 @@ def main():
     verde = (W["plataforma"]["x"], W["plataforma"]["y"])
     filas = []
     for p in prefs:
-        r, estados, civ, t0, _ = analizar(p, logs, cab, verde)
+        # Si la misión se hizo con los civiles movidos (tools/mover_civiles.py), su verdad está al lado.
+        cab_p = cab
+        if (logs / f"{p}_mundo.json").exists():
+            Wp = json.load(open(logs / f"{p}_mundo.json"))
+            cab_p = np.array([[v["x"] - math.sin(v["yaw"]) * 1.1, v["y"] + math.cos(v["yaw"]) * 1.1]
+                              for v in Wp["civiles"]])
+        r, estados, civ, t0, _ = analizar(p, logs, cab_p, verde)
         filas.append(r)
         if len(prefs) == 1:
             print(f"misión {p}")
@@ -86,6 +96,8 @@ def main():
                 print(f"  #{int(c.id)} → civil real {k + 1}: error {d[k]:.2f} m, confirmado a los "
                       f"{c.t_confirmacion - t0:.0f} s a {c.altura_confirmacion:.1f} m, GPS {c.gps}")
     df = pd.DataFrame(filas).set_index("mision")
+    if a.csv:
+        df.to_csv(a.csv)
     with pd.option_context("display.width", 200, "display.max_columns", 30):
         print(df.round(2).T.to_string())
 

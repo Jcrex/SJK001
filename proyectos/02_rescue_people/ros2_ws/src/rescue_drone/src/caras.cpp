@@ -13,7 +13,28 @@ namespace rescue
 DetectorCaras::DetectorCaras(ParamsCaras p)
 : p_(std::move(p))
 {
-  cascada_.load(p_.cascada);
+  const std::string ext = p_.cascada.size() > 5 ? p_.cascada.substr(p_.cascada.size() - 5) : "";
+  if (ext == ".onnx") {
+    yunet_ = cv::FaceDetectorYN::create(p_.cascada, "", {320, 320}, 0.6f, 0.3f, 20);
+  } else {
+    cascada_.load(p_.cascada);
+  }
+}
+
+std::vector<std::pair<cv::Rect, double>> DetectorCaras::detectar_yunet(const cv::Mat & bgr) const
+{
+  const int W = (bgr.cols + 31) / 32 * 32, H = (bgr.rows + 31) / 32 * 32;
+  cv::Mat entrada;
+  cv::copyMakeBorder(bgr, entrada, 0, H - bgr.rows, 0, W - bgr.cols, cv::BORDER_REPLICATE);
+  yunet_->setInputSize({W, H});
+  cv::Mat caras;
+  yunet_->detect(entrada, caras);
+  std::vector<std::pair<cv::Rect, double>> out;
+  for (int i = 0; i < caras.rows; ++i) {
+    out.push_back({cv::Rect(static_cast<int>(caras.at<float>(i, 0)), static_cast<int>(caras.at<float>(i, 1)),
+      static_cast<int>(caras.at<float>(i, 2)), static_cast<int>(caras.at<float>(i, 3))), caras.at<float>(i, 14)});
+  }
+  return out;
 }
 
 DeteccionCara DetectorCaras::detectar(const cv::Mat & bgr, const Mancha & m, double altura_m) const
@@ -46,19 +67,28 @@ DeteccionCara DetectorCaras::detectar(const cv::Mat & bgr, const Mancha & m, dou
   M(0, 2) = W / 2.0 - (M(0, 0) * o.x + M(0, 1) * o.y);
   M(1, 2) = H / 2.0 - (M(1, 0) * o.x + M(1, 1) * o.y);
 
-  cv::Mat gris;
-  cv::cvtColor(bgr, gris, cv::COLOR_BGR2GRAY);
-  cv::warpAffine(gris, d.roi, M, {W, H}, cv::INTER_CUBIC, cv::BORDER_REPLICATE);
-  cv::Mat entrada = d.roi;
-  if (p_.ecualizar) {cv::equalizeHist(d.roi, entrada);}
-
   std::vector<cv::Rect> cajas;
-  std::vector<int> niveles;
   std::vector<double> pesos;
   const int tmin = static_cast<int>(p_.tam_min_rel * p_.cara_objetivo_px);
   const int tmax = static_cast<int>(p_.tam_max_rel * p_.cara_objetivo_px);
-  cascada_.detectMultiScale(entrada, cajas, niveles, pesos, p_.scale_factor, p_.min_neighbors, 0,
-    {tmin, tmin}, {tmax, tmax}, true);
+  if (es_yunet()) {
+    // YuNet trabaja en color: se endereza la imagen BGR y se filtran las caras por tamaño.
+    cv::Mat roi_bgr;
+    cv::warpAffine(bgr, roi_bgr, M, {W, H}, cv::INTER_CUBIC, cv::BORDER_REPLICATE);
+    cv::cvtColor(roi_bgr, d.roi, cv::COLOR_BGR2GRAY);
+    for (const auto & [caja, punt] : detectar_yunet(roi_bgr)) {
+      if (caja.width >= tmin && caja.width <= tmax) {cajas.push_back(caja); pesos.push_back(punt);}
+    }
+  } else {
+    cv::Mat gris;
+    cv::cvtColor(bgr, gris, cv::COLOR_BGR2GRAY);
+    cv::warpAffine(gris, d.roi, M, {W, H}, cv::INTER_CUBIC, cv::BORDER_REPLICATE);
+    cv::Mat entrada = d.roi;
+    if (p_.ecualizar) {cv::equalizeHist(d.roi, entrada);}
+    std::vector<int> niveles;
+    cascada_.detectMultiScale(entrada, cajas, niveles, pesos, p_.scale_factor, p_.min_neighbors, 0,
+      {tmin, tmin}, {tmax, tmax}, true);
+  }
   d.candidatos = static_cast<int>(cajas.size());
   if (!cajas.empty()) {
     // La más cercana al centro de la ROI (donde está la cabeza), desempatando por peso.
@@ -87,6 +117,10 @@ std::vector<cv::Rect> DetectorCaras::detectar_imagen_entera(const cv::Mat & bgr,
 {
   std::vector<cv::Rect> cajas;
   if (!cargado()) {return cajas;}
+  if (es_yunet()) {  // YuNet no necesita ampliar ni ecualizar
+    for (const auto & cp : detectar_yunet(bgr)) {cajas.push_back(cp.first);}
+    return cajas;
+  }
   cv::Mat gris;
   cv::cvtColor(bgr, gris, cv::COLOR_BGR2GRAY);
   if (ampliacion != 1.0) {cv::resize(gris, gris, {}, ampliacion, ampliacion, cv::INTER_CUBIC);}

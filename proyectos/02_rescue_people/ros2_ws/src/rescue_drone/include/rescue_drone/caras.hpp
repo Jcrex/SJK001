@@ -4,7 +4,8 @@
 //   1. recorta alrededor de la cabeza (centroide de la piel, Fase 1);
 //   2. en un solo warpAffine la gira con la cabeza arriba, deshace el estiramiento vertical ×1.41 de la
 //      textura (escala vertical 0.71) y la amplía hasta que la cara mida `cara_objetivo_px` de ancho;
-//   3. pasa la cascada (Haar del ejercicio por defecto, o LBP) con el tamaño de cara acotado.
+//   3. pasa el detector con el tamaño de cara acotado: una cascada (Haar del ejercicio por defecto, alt2, LBP)
+//      o YuNet (DNN, OpenCV Zoo 2022mar, si el fichero es .onnx; entrada rellenada a múltiplos de 32).
 // El detector de imagen entera queda como referencia para comparar.
 #pragma once
 
@@ -12,6 +13,7 @@
 
 #include <opencv2/core.hpp>
 #include <opencv2/objdetect.hpp>
+#include <opencv2/objdetect/face.hpp>
 
 #include <string>
 #include <vector>
@@ -53,7 +55,8 @@ class DetectorCaras
 {
 public:
   explicit DetectorCaras(ParamsCaras p = {});
-  bool cargado() const {return !cascada_.empty();}
+  bool cargado() const {return !cascada_.empty() || !yunet_.empty();}
+  bool es_yunet() const {return !yunet_.empty();}
   const ParamsCaras & params() const {return p_;}
 
   // Busca la cara de una mancha de civil a la altura h (m sobre el agua).
@@ -65,6 +68,9 @@ public:
 private:
   ParamsCaras p_;
   mutable cv::CascadeClassifier cascada_;  // detectMultiScale no es const en OpenCV 4.5
+  mutable cv::Ptr<cv::FaceDetectorYN> yunet_;
+  // YuNet: caras (x, y, w, h, puntuación) en una imagen BGR cualquiera (la rellena a múltiplos de 32).
+  std::vector<std::pair<cv::Rect, double>> detectar_yunet(const cv::Mat & bgr) const;
 };
 
 // Dibuja la caja de la cara (en la imagen original) y su puntuación.

@@ -6,7 +6,7 @@
 // - Máquina de estados (rescue::Mision) a 20 Hz → PositionMotion con límite de velocidad por eje
 //   (el HAL de Python lo fijaba en 1.0; el controlador de Gazebo admite 5 m/s) o SpeedMotion al aterrizar.
 // - Eventos de la plataforma: armar → offboard → TAKE_OFF … TOOK_OFF … LAND … LANDED → desarmar.
-// Publica la imagen anotada en /webgui/image_debug_right y escribe en log_dir:
+// Publica la imagen anotada en /webgui/image_debug_right y la máscara en _left, y escribe en log_dir:
 //   <prefijo>_mision.csv (20 Hz), <prefijo>_fotogramas.csv, <prefijo>_civiles.csv (registro) y _informe.txt.
 #include "rescue_drone/mision.hpp"
 #include "rescue_drone/percepcion.hpp"
@@ -53,12 +53,28 @@ public:
     pm.v_transito = declare_parameter("v_transito", pm.v_transito);
     pm.v_vertical = declare_parameter("v_vertical", pm.v_vertical);
     pm.v_corr_min = declare_parameter("v_corr_min", pm.v_corr_min);
+    pm.estrategia = declare_parameter("estrategia", pm.estrategia);
+    pm.h_max = declare_parameter("h_max", pm.h_max);
+    pm.r_espiral = declare_parameter("r_espiral", pm.r_espiral);
+    pm.vueltas_min = declare_parameter("vueltas_min", pm.vueltas_min);
+    pm.completar_cobertura = declare_parameter("completar_cobertura", pm.completar_cobertura);
     pm.a_frenado = declare_parameter("a_frenado", pm.a_frenado);
     pm.t_mision_max = declare_parameter("t_mision_max", pm.t_mision_max);
     mision_ = rescue::Mision(pm);
 
     rescue::ParamsPercepcion pp;
     pp.cascadas = declare_parameter("cascadas", pp.cascadas);
+    // Atajo: cascada:=default (la del ejercicio) | alt2 (Fase 2: 98–99 % a 12 m) | yunet (DNN, 100 % a 5–20 m).
+    const auto cascada = declare_parameter<std::string>("cascada", "");
+    if (cascada == "alt2") {
+      pp.cascadas = {"/usr/share/opencv4/haarcascades/haarcascade_frontalface_alt2.xml"};
+    } else if (cascada == "yunet") {
+      // DNN de OpenCV Zoo (2022mar: la última compatible con OpenCV 4.5). tools/compilar.sh copia datos/.
+      pp.cascadas = {declare_parameter<std::string>("modelo_yunet",
+          "/tmp/rescue/datos/modelos/face_detection_yunet_2022mar.onnx")};
+    } else if (cascada == "default") {
+      pp.cascadas = {"/resources/exercises/rescue_people/haarcascade_frontalface_default.xml"};
+    }
     pp.cascada_registro = declare_parameter("cascada_registro", pp.cascada_registro);
     pp.caras_cada_n = declare_parameter("caras_cada_n", pp.caras_cada_n);
     percepcion_ = std::make_unique<rescue::Percepcion>(pp);
@@ -73,13 +89,13 @@ public:
     f_mis_.open(base_ + "_mision.csv");
     f_mis_ << std::fixed << std::setprecision(4);
     f_mis_ << "t,estado,e,n,z,roll,pitch,yaw,vz,ref_tipo,ref_e,ref_n,ref_z,vlim_e,vlim_n,ve,vn,vzc,wp,"
-      "confirmados,pistas\n";
+      "confirmados,pistas,cobertura\n";
     f_fot_.open(base_ + "_fotogramas.csv");
     f_fot_ << std::fixed << std::setprecision(4);
     f_fot_ << "t,estado,e,n,z,roll,pitch,yaw,manchas,civiles,plataforma,caras_buscadas,caras,ms_seg,ms_caras\n";
     {
       std::ofstream f(base_ + "_parametros.txt");
-      f << "v_busqueda " << pm.v_busqueda << "\nv_transito " << pm.v_transito << "\nh_busqueda " << pm.h_busqueda
+      f << "estrategia " << pm.estrategia << "\nv_busqueda " << pm.v_busqueda << "\nv_transito " << pm.v_transito << "\nh_busqueda " << pm.h_busqueda
         << "\nh_conf " << pm.h_conf << "\nlado " << pm.lado << "\nsolape " << pm.solape << "\ncascada_registro "
         << pp.cascadas.at(pp.cascada_registro) << "\n";
     }
@@ -98,12 +114,14 @@ public:
     sub_img_ = create_subscription<sensor_msgs::msg::Image>("ventral_cam/image_raw", qos,
         [this](sensor_msgs::msg::Image::ConstSharedPtr m) {al_recibir_imagen(m);}, op_img);
     pub_web_ = create_publisher<sensor_msgs::msg::Image>("/webgui/image_debug_right", 1);
+    pub_mascara_ = create_publisher<sensor_msgs::msg::Image>("/webgui/image_debug_left", 1);
     cli_armar_ = create_client<std_srvs::srv::SetBool>("set_arming_state");
     cli_offboard_ = create_client<std_srvs::srv::SetBool>("set_offboard_mode");
     cli_psm_ = create_client<as2_msgs::srv::SetPlatformStateMachineEvent>("platform/state_machine_event");
     timer_ = create_wall_timer(std::chrono::milliseconds(50), [this]() {ciclo();});
-    RCLCPP_INFO(get_logger(), "Misión lista (v_busqueda %.1f m/s, v_transito %.1f m/s, h %.0f/%.0f m). Registros: %s_*",
-      pm.v_busqueda, pm.v_transito, pm.h_busqueda, pm.h_conf, base_.c_str());
+    RCLCPP_INFO(get_logger(), "Misión lista: %s, cascada %s, v_busqueda %.1f m/s, h %.0f/%.0f m. Registros: %s_*",
+      pm.estrategia.c_str(), std::filesystem::path(pp.cascadas.at(pp.cascada_registro)).stem().c_str(),
+      pm.v_busqueda, pm.h_busqueda, pm.h_conf, base_.c_str());
   }
 
 private:
@@ -201,6 +219,8 @@ private:
     std::snprintf(txt, sizeof(txt), "%s  h=%.1f  civiles %d", mision_.resumen().c_str(), p.z,
       percepcion_->registro().confirmados());
     pub_web_->publish(*cv_bridge::CvImage(msg->header, "bgr8", percepcion_->dibujar(bgr, r, p, txt)).toImageMsg());
+    // Panel izquierdo de la web: la máscara por clase (lo publicaba segmentacion_node en las Fases 1–2).
+    pub_mascara_->publish(*cv_bridge::CvImage(msg->header, "bgr8", rescue::dibujar_mascara(r.seg)).toImageMsg());
   }
 
   // ---- Ciclo de la misión (20 Hz) ----
@@ -216,6 +236,15 @@ private:
       in.plataforma_en = plataforma_en_;
     }
     in.t = now().seconds();
+    // Si la web relanza la simulación, el reloj vuelve a empezar: esta misión ya no vale y no debe mandar
+    // órdenes al dron nuevo.
+    if (in.t + 1.0 < t_ultimo_ciclo_) {
+      RCLCPP_ERROR(get_logger(), "El reloj de la simulación ha vuelto atrás (%.1f → %.1f s): simulación "
+        "relanzada. Se abandona la misión.", t_ultimo_ciclo_, in.t);
+      rclcpp::shutdown();
+      return;
+    }
+    t_ultimo_ciclo_ = std::max(t_ultimo_ciclo_, in.t);
     in.registro = &percepcion_->registro();
     if (!cola_vacia()) {return;}  // esperando a armar/offboard/eventos
     if (mision_.estado() == rescue::Estado::Fin) {
@@ -258,7 +287,7 @@ private:
            << p.roll << ',' << p.pitch << ',' << p.yaw << ',' << in.vz << ',' << static_cast<int>(c.tipo) << ','
            << c.e << ',' << c.n << ',' << c.z << ',' << c.vlim_e << ',' << c.vlim_n << ',' << c.ve << ','
            << c.vn << ',' << c.vz << ',' << mision_.punto_actual() << ',' << percepcion_->registro().confirmados()
-           << ',' << pistas << '\n';
+           << ',' << pistas << ',' << mision_.cobertura() << '\n';
   }
 
   void escribir_informe(double t)
@@ -289,6 +318,7 @@ private:
   rescue::PuntoEN plataforma_en_;
   double t_plataforma_ = -1e9;
   int ciclos_fin_ = 0;
+  double t_ultimo_ciclo_ = 0.0;
   std::deque<std::function<bool()>> cola_;
   std::shared_future<std::shared_ptr<std_srvs::srv::SetBool::Response>> pendiente_;
   std::shared_future<std::shared_ptr<as2_msgs::srv::SetPlatformStateMachineEvent::Response>> pendiente_psm_;
@@ -297,7 +327,7 @@ private:
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr sub_pose_;
   rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr sub_twist_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_img_;
-  rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_web_;
+  rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_web_, pub_mascara_;
   rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr cli_armar_, cli_offboard_;
   rclcpp::Client<as2_msgs::srv::SetPlatformStateMachineEvent>::SharedPtr cli_psm_;
   rclcpp::TimerBase::SharedPtr timer_;

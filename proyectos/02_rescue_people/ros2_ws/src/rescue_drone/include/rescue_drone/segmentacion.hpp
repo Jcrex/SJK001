@@ -103,6 +103,10 @@ private:
   ParamsSegmentacion p_;
 };
 
+// Máscara coloreada por clase para el panel izquierdo de la web: agua azul oscuro, sin clasificar gris,
+// civil rojo, plataforma amarillo, otro gris claro; la ROI de cada mancha recuadrada.
+cv::Mat dibujar_mascara(const ResultadoSegmentacion & r);
+
 // Dibuja la segmentación sobre la imagen: contornos por clase, cabeza, centro de la imagen (vertical del dron).
 cv::Mat dibujar_segmentacion(const cv::Mat & bgr, const ResultadoSegmentacion & r, const std::string & texto = "");
 
