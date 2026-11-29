@@ -318,9 +318,11 @@ La Fase 2 mide la **curva de acierto según la altura** para cada detector, sobr
 | Altura | `default` (ejercicio), quieto | `alt2`, quieto | `default`, 3 de 5 |
 |---|---|---|---|
 | 3–8 m | 100 % | 100 % | 100 % |
-| 10 m | 94 % | 100 % | 98.7 % |
-| 11 m | 83 % | 99 % | 91 % |
-| 12 m | 71 % (63 % en movimiento) | **99 %** (98 % en movimiento) | 80 % |
+| 10 m | 94 % | 100 % | 98.7 % (97.4 %*) |
+| 11 m | 83 % | 99 % | 91 % (88.1 %*) |
+| 12 m | 71 % (63 % en movimiento) | **99 %** (98 % en movimiento) | 80 % (76.9 %*) |
+
+\* Con las ventanas de 5 intentos de cada civil por separado ([`ESTUDIO_RESCATE.md`](ESTUDIO_RESCATE.md) §4.2). La primera cifra se calculó con ventanas que mezclaban civiles.
 
 - **Giro:** con la proyección corregida, el acierto es del 100 % en los cuatro giros. Los fallos que aparecían en mitad del giro eran caras bien detectadas pero mal situadas por la inclinación.
 - **Coste:** 3.8 ms por ROI con `default` y 4.3 ms con `alt2`. Por eso el nodo busca caras uno de cada 2 fotogramas.
@@ -330,7 +332,9 @@ La Fase 2 mide la **curva de acierto según la altura** para cada detector, sobr
 | Vuelo | Nivelado: medio / p95 / máx | Con actitud: medio / p95 / máx |
 |---|---|---|
 | Barrido (Fase 1) | 0.17 / 0.24 / 0.29 m | **0.04 / 0.08 / 0.09 m** |
-| Caras (Fase 2) | 0.13 / 0.54 / **1.82** m | **0.04 / 0.07 / 0.13 m** |
+| Bajadas (Fase 2) | 0.13 / 0.54 / **1.82** m | **0.04 / 0.07 / 0.13 m** |
+
+*(Error del **centroide de la mancha** frente al centro del civil. Para las **caras** frente a la referencia aproximada de la cabeza, el error es de 0.15 / 0.23 / 0.27 m, casi todo sesgo fijo de esa referencia: ESTUDIO_RESCATE §5.5.)*
 
 Con la proyección corregida, **ninguna de las 18 949 caras detectadas cae a más de 0.5 m de una cabeza real**.
 
@@ -394,7 +398,7 @@ Lo único que no se ha hecho es la identidad por descriptores (§11), porque con
 2. Subir el límite del eje transversal (`v_corr_min`) **no cambió nada**: no era el límite, era la inercia.
 3. **Solución: un perfil de frenado** v ≤ √(2·a·d) + 0.3 con a = 0.8 m/s² (`a_frenado`). El desvío vuelve a ser ≤ 0.73 m a cualquier velocidad.
 
-| Misión | 2.5 m/s | 4 m/s | 5 m/s | 4 m/s + frenado | **5 m/s + frenado** |
+| Misión | 2.5 m/s | 4 m/s + `v_corr_min` | 5 m/s + `v_corr_min` | 4 m/s + frenado | **5 m/s + frenado** |
 |---|---|---|---|---|---|
 | Duración (despegue → posado) | 169 s | 137 s | 111 s | 139 s | **120 s** |
 | Búsqueda | 94 s | 70 s | 63 s | 73 s | 69 s |
@@ -406,7 +410,7 @@ Lo único que no se ha hecho es la identidad por descriptores (§11), porque con
 | Error medio / máximo | 0.15 / 0.23 m | 0.14 / 0.23 m | 0.13 / 0.17 m | 0.15 / 0.23 m | 0.15 / 0.23 m |
 | Aterrizaje (distancia al centro del verde) | 0.01 m | 0.01 m | 0.01 m | 0.01 m | **0.00 m** |
 
-(El barrido de referencia con el HAL de Python a 1.3 m/s tardaba 338 s solo en la búsqueda.)
+(El barrido de referencia con el HAL de Python a 1.3 m/s tardaba 338 s solo en la búsqueda. Las columnas «+ `v_corr_min`» son las misiones repetidas con ese cambio (`175205`, `175432`). Las primeras, sin él, dieron a 4 m/s 121 s y 6/6 al pasar (`174557`), y a 5 m/s 129 s y 5/6, con una aproximación de 9.9 s (`174807`). Corrección del macroanálisis, [`ESTUDIO_RESCATE.md`](ESTUDIO_RESCATE.md) §8.2.)
 
 **Valores por defecto:** `v_busqueda = v_transito = 5 m/s` con `a_frenado = 0.8`.
 
@@ -418,15 +422,17 @@ Lo único que no se ha hecho es la identidad por descriptores (§11), porque con
 
 ## 14. Métodos de reconocimiento alternativos (§11 hecho)
 
-Evaluados con `tools/compilar.sh caras`: las mismas ROIs enderezadas, con controles negativos (piernas y agua) y la imagen entera como referencia. Son 35 civiles de las capturas de la Fase 0 y del barrido a 12 m.
+Evaluados con `tools/compilar.sh caras`: las mismas ROIs enderezadas, con controles negativos (piernas y agua) y la imagen entera como referencia. Son 33 civiles de las capturas de la Fase 0 y del barrido a 12 m, con 65 controles negativos.
+
+*(Cifras corregidas con la última ejecución de `logs/eval_caras`, la que analiza [`ESTUDIO_RESCATE.md`](ESTUDIO_RESCATE.md) §4.1. La primera versión de esta sección decía 35 civiles y 77 negativos.)*
 
 | Detector | ROI 5–12 m | ROI 15 m | ROI 20 m | Negativos | ms/ROI | Imagen entera |
 |---|---|---|---|---|---|---|
-| **YuNet** (`cv::FaceDetectorYN`, OpenCV Zoo **2022mar**) | **100 %** | 67 % | **4/4** | 0/77 | **1.46** | 6/33 caras, 3 falsos |
-| Haar `alt2` | 100 % | 67 % | 0/4 | 0/77 | 3.80 | 0/33, 5 falsos |
-| Haar `default` (ejercicio) | 59–100 % | 67 % | 2/4 | 0/77 | 3.30 | 0/33, **40 falsos** |
-| Haar `alt_tree` | 0–50 % | 33 % | 0/4 | 0/77 | 3.08 | 0/33 |
-| LBP `frontalface_improved` | 0 % | 0 % | 0/4 | 0/77 | 1.02 | 0/33 |
+| **YuNet** (`cv::FaceDetectorYN`, OpenCV Zoo **2022mar**) | **100 %** | 67 % | **4/4** | 0/65 | **1.46** | 7/33 caras, 5 falsos |
+| Haar `alt2` | 100 % | 67 % | 0/4 | 0/65 | 3.80 | 0/33, 5 falsos |
+| Haar `default` (ejercicio) | 59–100 % | 67 % | 2/4 | 0/65 | 3.30 | 0/33, **43 falsos** |
+| Haar `alt_tree` | 0–50 % | 33 % | 0/4 | 0/65 | 3.08 | 0/33 |
+| LBP `frontalface_improved` | 0 % | 0 % | 0/4 | 0/65 | 1.02 | 0/33 |
 
 - **YuNet funciona con OpenCV 4.5** solo con el modelo `2022mar`, sacado del historial de `opencv_zoo` (commit `c97242c`, sha256 `50ef07f7…`).
   - El `2023mar` carga pero falla al ejecutarse, porque necesita OpenCV ≥ 4.8.
@@ -488,3 +494,22 @@ En todas las misiones: **0 civiles duplicados**, aterrizaje a ≤ 0.02 m del cen
 - una espiral que cubra el cuadrado entero (centrada en la pista y con más radio) en lugar de completar con calles;
 - más misiones por configuración para afinar las diferencias pequeñas;
 - la versión en un solo fichero para el editor de Unibotics (Fase 6).
+
+---
+
+## 16. Macroanálisis
+
+El análisis completo con toda la telemetría está en [`ESTUDIO_RESCATE.md`](ESTUDIO_RESCATE.md). Incluye:
+
+- el modelo matemático y los datos que lo validan;
+- la segmentación, las caras y el registro;
+- las 5 estrategias y el caso de los civiles movidos;
+- la velocidad y el control;
+- las limitaciones con su incertidumbre.
+
+Lo regenera `tools/macro_analisis.py`, con 14 figuras en `docs/img/estudio/`. Además de corregir algunas cifras de este plan (marcadas arriba), aporta:
+
+- **Precisión frente a exactitud.** La posición de cada civil se repite con 0.3–3 cm de diferencia entre misiones. Los 0.08–0.22 m de error son un sesgo fijo por civil, debido sobre todo a la referencia aproximada de la cabeza (1.1 m del centro del plano).
+- **Solape del zigzag.** Para que un civil entero quepa en al menos una calle hace falta un solape ≥ 0.25 a 12 m. Con 0.2 quedan franjas de ~0.7 m entre calles: la cobertura medida es del 92–93 %. Ningún civil cayó ahí en estas misiones, pero está sin probar: es lo primero pendiente.
+- **Dirección de la cabeza.** Tiene un sesgo constante de +4.6° (p95 de 6°). No afecta a la detección, porque Haar y YuNet toleran ±15°.
+- **El simulador es casi determinista.** Las repeticiones difieren en ≤ 0.2 s. Las tandas de 3 miden 3 distribuciones de civiles, no ruido: 3/3 solo da un IC95 del 29–100 %. El zigzag lleva 12/12 (IC95 del 74–100 %).

@@ -96,7 +96,10 @@ public:
     {
       std::ofstream f(base_ + "_parametros.txt");
       f << "estrategia " << pm.estrategia << "\nv_busqueda " << pm.v_busqueda << "\nv_transito " << pm.v_transito << "\nh_busqueda " << pm.h_busqueda
-        << "\nh_conf " << pm.h_conf << "\nlado " << pm.lado << "\nsolape " << pm.solape << "\ncascada_registro "
+        << "\nh_conf " << pm.h_conf << "\nlado " << pm.lado << "\nsolape " << pm.solape << "\nh_max " << pm.h_max
+        << "\nr_espiral " << pm.r_espiral << "\nvueltas_min " << pm.vueltas_min << "\ncompletar_cobertura "
+        << pm.completar_cobertura << "\na_frenado " << pm.a_frenado << "\nv_corr_min " << pm.v_corr_min
+        << "\ncascada_registro "
         << pp.cascadas.at(pp.cascada_registro) << "\n";
     }
 

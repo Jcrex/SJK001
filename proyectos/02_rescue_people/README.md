@@ -12,6 +12,7 @@ Ejercicio [**Rescue People**](https://jderobot.github.io/RoboticsAcademy/exercis
 |---|---|
 | [`docs/ENTORNO.md`](docs/ENTORNO.md) | Estudio del simulador: mundo, civiles, cámaras, topics de Aerostack2, geometría, GPS y cómo se ejecuta el código. |
 | [`docs/PLAN.md`](docs/PLAN.md) | Estrategia: máquina de estados, limpieza del agua y submatrices, enderezado y Haar, puntos de interés, proyección a GPS, registro sin repetir, telemetría y fases. |
+| [`docs/ESTUDIO_RESCATE.md`](docs/ESTUDIO_RESCATE.md) | **Macroanálisis** con toda la telemetría: modelo matemático, segmentación, caras, registro, estrategias, velocidad, limitaciones y recomendación (14 figuras de `tools/macro_analisis.py`). |
 
 ## Idea en una línea
 

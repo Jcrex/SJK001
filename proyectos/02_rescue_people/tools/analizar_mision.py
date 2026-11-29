@@ -91,7 +91,7 @@ def main():
             print(f"misión {p}")
             print("  tiempo por estado (s):", estados)
             for _, c in civ.iterrows():
-                d = np.hypot(cab[:, 0] - c.e, cab[:, 1] - c.n)
+                d = np.hypot(cab_p[:, 0] - c.e, cab_p[:, 1] - c.n)  # verdad de esta misión (civiles movidos)
                 k = d.argmin()
                 print(f"  #{int(c.id)} → civil real {k + 1}: error {d[k]:.2f} m, confirmado a los "
                       f"{c.t_confirmacion - t0:.0f} s a {c.altura_confirmacion:.1f} m, GPS {c.gps}")
