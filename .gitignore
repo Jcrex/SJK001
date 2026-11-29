@@ -1,12 +1,16 @@
+# Reglas comunes a todos los proyectos. Cada proyecto tiene además su propio .gitignore.
+
 # Python
 __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
 
-# Datos generados al ejecutar (registros del panel y estudios del optimizador).
-# Los logs que ya estaban en el repo siguen versionados; los nuevos no se suben.
+# Datos generados al ejecutar: cada proyecto guarda sus registros en su carpeta logs/.
+# Los logs que ya estaban versionados siguen en el repo; los nuevos no se suben.
 logs/
 
-# Presets que escribe el optimizador con el mejor ensayo de cada estudio
-tools/panel/presets/optuna_*.json
+# Compilación de ROS 2 (colcon) en cualquier workspace
+build/
+install/
+log/

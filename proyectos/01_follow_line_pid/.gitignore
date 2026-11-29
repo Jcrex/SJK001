@@ -1,0 +1,2 @@
+# Presets que escribe el optimizador con el mejor ensayo de cada estudio
+tools/panel/presets/optuna_*.json

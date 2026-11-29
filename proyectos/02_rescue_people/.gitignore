@@ -1,0 +1,2 @@
+# Vídeos de los vuelos (pesan mucho). Los registros de cada vuelo van a logs/, que ya ignora el .gitignore de la raíz.
+*.mp4
